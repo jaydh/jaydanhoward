@@ -372,6 +372,7 @@ async fn main() {
                 }))
                 .with_state(pg_pool.clone()),
         )
+        .route("/lighthouse.html", get(lighthouse::serve_report))
         .route("/health_check", get(health_check))
         .nest_service("/pkg", ServeDir::new(pkg_dir))
         .fallback_service(ServeDir::new(static_dir))

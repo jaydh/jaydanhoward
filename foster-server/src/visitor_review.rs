@@ -637,6 +637,10 @@ async fn notify_review(bl: &Blocklist, blocked: &[(Session, String)], flagged: &
 /// instead of the site, and aren't logged as visits.
 pub async fn block_middleware(State(bl): State<Blocklist>, req: Request, next: Next) -> Response {
     let ip = client_ip(req.headers());
+    // An IP added to VISITOR_IGNORE_IPS after it was blocked gets through too.
+    if bl.cfg.never_block(&ip) {
+        return next.run(req).await;
+    }
     let Some(block) = bl.blocked(&ip) else {
         return next.run(req).await;
     };
