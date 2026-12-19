@@ -8,6 +8,7 @@
 mod cluster;
 mod cluster_view;
 mod conjunction;
+mod ingest;
 mod lighthouse;
 mod photography;
 mod prometheus_client;
@@ -18,10 +19,9 @@ mod site_middleware;
 mod visitor_review;
 mod visitors;
 
-use axum::routing::{get, post};
+use axum::routing::get;
 use axum::{http::StatusCode, Router};
 use foster_core::MachineBuilder;
-use site_middleware::RateLimiter;
 use std::collections::HashMap;
 use futures_util::StreamExt;
 use std::net::SocketAddr;
@@ -117,7 +117,7 @@ async fn main() {
     };
 
     // Lighthouse "Load Report" gate: the local "lighthouse" machine below.
-    // The report content itself comes from an external CI job POSTing to /api/lighthouse
+    // The report content itself comes from the Lighthouse CronJob POSTing to the internal ingest port
     // (src/lighthouse.rs, real Basic-Auth-protected upload endpoint ported
     // verbatim from routes/lighthouse/post.rs) — not a live self-audit.
 
@@ -306,12 +306,6 @@ async fn main() {
         )
     };
 
-    // Rate limiter for the two Basic-Auth upload endpoints: 5 requests per
-    // minute each, same as the real site's lighthouse-only limiter (now
-    // shared across both upload routes rather than duplicated).
-    let auth_rate_limiter = RateLimiter::new(5, Duration::from_secs(60));
-    let lighthouse_limiter = auth_rate_limiter.clone();
-    let security_audit_limiter = auth_rate_limiter.clone();
     let blocklist = visitor_review::Blocklist::spawn(pg_pool.clone());
     // Visitor admin page on its own port: not routed by the Cloudflare
     // tunnel, and the network policy only admits the mTLS admin gateway.
@@ -320,6 +314,21 @@ async fn main() {
         let listener = tokio::net::TcpListener::bind("0.0.0.0:8001").await.unwrap();
         axum::serve(listener, admin_app).await.unwrap();
     });
+
+    // Report uploads (Lighthouse, security audit) on their own internal port:
+    // never routed by the Cloudflare tunnel, admitted only from the two job
+    // pods by the network policy, and authenticated with their projected
+    // ServiceAccount tokens. Off when there's no in-cluster API access.
+    match kube::Client::try_default().await {
+        Ok(client) => {
+            let ingest_app = ingest::router(client, pg_pool.clone());
+            tokio::spawn(async move {
+                let listener = tokio::net::TcpListener::bind(("0.0.0.0", ingest::PORT)).await.unwrap();
+                axum::serve(listener, ingest_app).await.unwrap();
+            });
+        }
+        Err(e) => eprintln!("ingest: no Kubernetes client ({e}); report uploads disabled"),
+    }
 
     // Feeds only poll while someone has the machine's live stream open.
     let every = |secs: u64| {
@@ -356,22 +365,6 @@ async fn main() {
         .merge(world_map_router)
         .merge(satellites_router)
         .merge(photography::router())
-        .route(
-            "/api/lighthouse",
-            post(lighthouse::upload_lighthouse_report).layer(axum::middleware::from_fn(move |req, next| {
-                let limiter = lighthouse_limiter.clone();
-                async move { limiter.check_middleware(req, next).await }
-            })),
-        )
-        .route(
-            "/api/security-audit",
-            post(security_audit::upload_security_audit)
-                .layer(axum::middleware::from_fn(move |req, next| {
-                    let limiter = security_audit_limiter.clone();
-                    async move { limiter.check_middleware(req, next).await }
-                }))
-                .with_state(pg_pool.clone()),
-        )
         .route("/lighthouse.html", get(lighthouse::serve_report))
         .route("/health_check", get(health_check))
         .nest_service("/pkg", ServeDir::new(pkg_dir))

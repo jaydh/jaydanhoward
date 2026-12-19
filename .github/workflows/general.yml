@@ -152,7 +152,6 @@ jobs:
           # on its own failure — Playwright's actual connection-refused
           # errors caught it instead).
           DATABASE_URL: postgres://postgres:foster@localhost:5432/jaydanhoward
-          LIGHTHOUSE_UPDATE_TOKEN: ci-test-token
         run: |
           ./foster-server/target/release/jaydanhoward > /tmp/app.log 2>&1 &
           echo $! > /tmp/app.pid
@@ -337,6 +336,54 @@ jobs:
             --context=dir:///github/workspace
             --destination=${{ vars.HARBOR_HOST }}/library/security-audit:${{ steps.tag.outputs.tag }}
             --destination=${{ vars.HARBOR_HOST }}/library/security-audit:latest
+  lighthouse-image-push:
+    # Image for the jdh-lighthouse CronJob (every 10 min). Same scheme as the
+    # security audit image: tagged by a hash of lighthouse/, skipped when
+    # Harbor has it, :latest pushed alongside (the CronJob pulls :latest with
+    # imagePullPolicy Always). Before this job, nothing rebuilt the image, so
+    # lighthouse/ changes never reached the cluster.
+    if: github.event_name == 'push'
+    name: Push Lighthouse Image
+    runs-on: arc-runner-set-k8s
+    container: ${{ vars.RUNNER_IMAGE_URL }}
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Compute tag
+        id: tag
+        run: |
+          TAG="$(find lighthouse -type f | sort | xargs cat | sha256sum | cut -c1-12)"
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+      - name: Check Harbor for tag
+        id: exists
+        # Any failure here (auth, network) just means "build it".
+        run: |
+          if curl -sf -o /dev/null -u '${{ secrets.HARBOR_USER }}:${{ secrets.HARBOR_TOKEN }}' \
+              -H 'Accept: application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.v2+json' \
+              "https://${{ vars.HARBOR_HOST }}/v2/library/lighthouse/manifests/${{ steps.tag.outputs.tag }}"; then
+            echo "found=true" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Write Harbor auth config
+        if: steps.exists.outputs.found != 'true'
+        run: |
+          mkdir -p .kaniko-auth
+          printf '{"auths":{"%s":{"auth":"%s"}}}' \
+            "${{ vars.HARBOR_HOST }}" \
+            "$(printf '%s:%s' '${{ secrets.HARBOR_USER }}' '${{ secrets.HARBOR_TOKEN }}' | base64 -w0)" \
+            > .kaniko-auth/config.json
+      - name: Build and push with kaniko
+        # amd64 only: the CronJob (homelab/service/lighthouse.yaml) pins
+        # nodeSelector kubernetes.io/arch: amd64.
+        if: steps.exists.outputs.found != 'true'
+        uses: docker://gcr.io/kaniko-project/executor:v1.23.2
+        env:
+          DOCKER_CONFIG: /github/workspace/.kaniko-auth
+        with:
+          args: >-
+            --dockerfile=lighthouse/Dockerfile
+            --context=dir:///github/workspace/lighthouse
+            --destination=${{ vars.HARBOR_HOST }}/library/lighthouse:${{ steps.tag.outputs.tag }}
+            --destination=${{ vars.HARBOR_HOST }}/library/lighthouse:latest
   harbor-manifest:
     if: github.event_name == 'push'
     name: Push Multi-Arch Manifest

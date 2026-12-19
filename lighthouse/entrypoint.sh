@@ -26,5 +26,10 @@ fi
 
 lighthouse --output-path lighthouse.html --chrome-flags="--no-sandbox --disable-dev-shm-usage --headless" $LEPTOS_SITE_TARGET_ADDR --no-enable-error-reporting
 
-curl -u jay:$LIGHTHOUSE_UPDATE_TOKEN --location "$LEPTOS_SITE_API_ADDR" --form 'file=@"/home/chrome/lighthouse.html"'
-exit 0
+# Upload to the site's internal ingest port with this pod's projected
+# ServiceAccount token (audience jaydanhoward-ingest, rotated by the kubelet).
+# There's no shared secret; see foster-server/src/ingest.rs.
+token_file="${INGEST_TOKEN_FILE:-/var/run/secrets/jaydanhoward-ingest/token}"
+curl --fail-with-body -sS -H "Authorization: Bearer $(cat "$token_file")" \
+  "$LEPTOS_SITE_API_ADDR" --form 'file=@"/home/chrome/lighthouse.html"'
+

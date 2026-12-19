@@ -1,5 +1,4 @@
 #!/usr/bin/env python3
-import base64
 import datetime
 import json
 import os
@@ -63,7 +62,11 @@ def run_audit(cargo_audit, db_path, workdir, lock_file):
 
 def main():
     site_api = os.environ["SITE_API_ADDR"]
-    token = os.environ["LIGHTHOUSE_UPDATE_TOKEN"]
+    # Projected ServiceAccount token (audience jaydanhoward-ingest), mounted
+    # by the CronJob and rotated by the kubelet. No shared secret.
+    token_file = os.environ.get("INGEST_TOKEN_FILE", "/var/run/secrets/jaydanhoward-ingest/token")
+    with open(token_file) as f:
+        token = f.read().strip()
 
     script_dir = os.path.dirname(os.path.abspath(__file__))
     cargo_audit = os.path.join(script_dir, "cargo-audit")
@@ -107,14 +110,13 @@ def main():
     }
 
     print(f"Posting report to {site_api}...")
-    credentials = base64.b64encode(f"jay:{token}".encode()).decode()
     body = json.dumps(report).encode()
     req = urllib.request.Request(
         site_api,
         data=body,
         method="POST",
         headers={
-            "Authorization": f"Basic {credentials}",
+            "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
             "User-Agent": "jaydanhoward-sec-audit/1.0",
         },
