@@ -90,6 +90,9 @@ feature — routes, state machine, and any background tasks:
   a 403 page with an appeal form, ntfy notifications with Unblock buttons
 - `lighthouse.rs` — Lighthouse report ingest/display endpoint
 - `security_audit.rs` — `cargo-audit` report ingest (stored, not shown on the site)
+- `ingest.rs` — internal-only upload port (8002) for the Lighthouse and
+  security-audit CronJobs; auth is each job's projected ServiceAccount token
+  checked by TokenReview (no shared secret). Not on the public port.
 - `photography.rs`, `request_trace.rs`, `site_middleware.rs`, `prometheus_client.rs` —
   supporting features/middleware
 
