@@ -16,9 +16,8 @@
 
 # Dependencies compile in their own layer, keyed only on Cargo.toml +
 # Cargo.lock: build once against a placeholder main.rs, then swap in the
-# real source. CI's kaniko layer cache (--cache-repo in
-# .github/workflows/general.yml) then skips the whole dependency tree
-# unless dependencies change. (Not cargo-chef: its planner stage hands
+# real source. The CI builder's layer cache then skips the whole dependency
+# tree unless dependencies change. (Not cargo-chef: its planner stage hands
 # recipe.json over via COPY --from, which kaniko fails on once that stage
 # is fully cached — "failed to get fileinfo for /kaniko/1/build/recipe.json".)
 FROM docker.io/library/rust:1-bookworm AS builder
@@ -39,7 +38,13 @@ COPY foster-server/migrations migrations
 # binary was missing ("cp: cannot stat 'target/release/jaydanhoward'",
 # "failed to get fileinfo for /kaniko/0/build/target/release/jaydanhoward").
 # A plain copy is a regular file and survives.
-RUN cargo build --release --locked && cp target/release/jaydanhoward /build/jaydanhoward-bin
+# touch: BuildKit keeps the build context's file times (kaniko set them to
+# "now"), so the copied sources can be older than the placeholder build above
+# and cargo would keep the placeholder binary: a do-nothing `fn main() {}`
+# that exits 0 at once (2026-12-20). Newer-than-placeholder mtimes force the
+# rebuild.
+RUN find src static migrations -type f -exec touch {} + \
+    && cargo build --release --locked && cp target/release/jaydanhoward /build/jaydanhoward-bin
 # Keeps this stage from ever being fully cached: kaniko doesn't hand a
 # fully cached stage's files to a later COPY --from (see above). CI passes
 # the commit SHA plus the run attempt — a re-run of a build that got this
