@@ -45,21 +45,21 @@ jobs:
       - name: Write Harbor auth config
         if: steps.exists.outputs.found != 'true'
         run: |
-          mkdir -p .kaniko-auth
+          mkdir -p ~/.docker
           printf '{"auths":{"%s":{"auth":"%s"}}}' \
             "${{ vars.HARBOR_HOST }}" \
             "$(printf '%s:%s' '${{ secrets.HARBOR_USER }}' '${{ secrets.HARBOR_TOKEN }}' | base64 -w0)" \
-            > .kaniko-auth/config.json
-      - name: Build and push with kaniko
+            > ~/.docker/config.json
+      - name: Build and push
         if: steps.exists.outputs.found != 'true'
-        uses: docker://gcr.io/kaniko-project/executor:v1.23.2
         env:
-          DOCKER_CONFIG: /github/workspace/.kaniko-auth
-        with:
-          args: >-
-            --dockerfile=ci/Dockerfile
-            --context=dir:///github/workspace
-            --destination=${{ vars.HARBOR_HOST }}/library/jaydanhoward-ci:${{ steps.tag.outputs.tag }}
+          BUILDKIT_HOST: tcp://buildkitd.buildkit.svc.cluster.local:1234
+        run: |
+          docker buildx create --name ci --driver remote "$BUILDKIT_HOST" --use
+          docker buildx build --push --provenance=false --platform linux/amd64 \
+            -f ci/Dockerfile \
+            -t ${{ vars.HARBOR_HOST }}/library/jaydanhoward-ci:${{ steps.tag.outputs.tag }} \
+            .
   security-audit:
     name: Security Audit
     runs-on: arc-runner-set-k8s
@@ -228,33 +228,28 @@ jobs:
         with:
           name: wasm-bundle
       - name: Write Harbor auth config
-        # arc-runner-set-k8s (this repo's dedicated runner set, unlike
-        # arc-runner-set-k8s-homelab) has no Docker-in-Docker sidecar and no
-        # privileged pod security context — the old Bazel workflow never
-        # needed either since rules_oci pushes images itself, daemonless.
-        # buildah hit the same wall (rootless layer extraction needs a
-        # remount() this pod's security context denies), so this uses
-        # kaniko instead: it builds/pushes from userspace only, no
-        # mount/overlay operations, via its own per-step container image
-        # (below) rather than the job's own container.
+        # arc-runner-set-k8s (this repo's dedicated runner set) has no
+        # Docker-in-Docker sidecar and no privileged pod security context.
+        # Images build on the cluster's shared rootless BuildKit (homelab
+        # github-arc/buildkitd.yaml; buildkitd-arm64 for native arm64) via
+        # buildx's remote driver: the job only needs the docker CLI, and
+        # registry credentials stay with it. Layers are cached on the builder.
         run: |
-          mkdir -p .kaniko-auth
+          mkdir -p ~/.docker
           printf '{"auths":{"%s":{"auth":"%s"}}}' \
             "${{ vars.HARBOR_HOST }}" \
             "$(printf '%s:%s' '${{ secrets.HARBOR_USER }}' '${{ secrets.HARBOR_TOKEN }}' | base64 -w0)" \
-            > .kaniko-auth/config.json
-      - name: Build and push with kaniko
-        uses: docker://gcr.io/kaniko-project/executor:v1.23.2
+            > ~/.docker/config.json
+      - name: Build and push
         env:
-          DOCKER_CONFIG: /github/workspace/.kaniko-auth
-        with:
-          args: >-
-            --dockerfile=foster-server/Dockerfile
-            --context=dir:///github/workspace
-            --destination=${{ vars.HARBOR_HOST }}/library/jaydanhoward:latest-amd64
-            --cache=true
-            --cache-repo=${{ vars.HARBOR_HOST }}/library/jaydanhoward-cache
-            --build-arg=GIT_SHA=${{ github.sha }}-${{ github.run_attempt }}
+          BUILDKIT_HOST: tcp://buildkitd.buildkit.svc.cluster.local:1234
+        run: |
+          docker buildx create --name ci --driver remote "$BUILDKIT_HOST" --use
+          docker buildx build --push --provenance=false --platform linux/amd64 \
+            -f foster-server/Dockerfile \
+            -t ${{ vars.HARBOR_HOST }}/library/jaydanhoward:latest-amd64 \
+            --build-arg GIT_SHA=${{ github.sha }}-${{ github.run_attempt }} \
+            .
   harbor-image-arm64-push:
     if: github.event_name == 'push'
     needs: [clippy, security-audit, integration-test]
@@ -270,23 +265,21 @@ jobs:
           name: wasm-bundle
       - name: Write Harbor auth config
         run: |
-          mkdir -p .kaniko-auth
+          mkdir -p ~/.docker
           printf '{"auths":{"%s":{"auth":"%s"}}}' \
             "${{ vars.HARBOR_HOST }}" \
             "$(printf '%s:%s' '${{ secrets.HARBOR_USER }}' '${{ secrets.HARBOR_TOKEN }}' | base64 -w0)" \
-            > .kaniko-auth/config.json
-      - name: Build and push with kaniko
-        uses: docker://gcr.io/kaniko-project/executor:v1.23.2
+            > ~/.docker/config.json
+      - name: Build and push
         env:
-          DOCKER_CONFIG: /github/workspace/.kaniko-auth
-        with:
-          args: >-
-            --dockerfile=foster-server/Dockerfile
-            --context=dir:///github/workspace
-            --destination=${{ vars.HARBOR_HOST }}/library/jaydanhoward:latest-arm64
-            --cache=true
-            --cache-repo=${{ vars.HARBOR_HOST }}/library/jaydanhoward-cache
-            --build-arg=GIT_SHA=${{ github.sha }}-${{ github.run_attempt }}
+          BUILDKIT_HOST: tcp://buildkitd-arm64.buildkit.svc.cluster.local:1234
+        run: |
+          docker buildx create --name ci --driver remote "$BUILDKIT_HOST" --use
+          docker buildx build --push --provenance=false --platform linux/arm64 \
+            -f foster-server/Dockerfile \
+            -t ${{ vars.HARBOR_HOST }}/library/jaydanhoward:latest-arm64 \
+            --build-arg GIT_SHA=${{ github.sha }}-${{ github.run_attempt }} \
+            .
   security-audit-image-push:
     # Image for the weekly jdh-security-audit CronJob. Only rebuilt when
     # security-audit/ changes: tagged by a hash of that directory, and
@@ -318,24 +311,24 @@ jobs:
       - name: Write Harbor auth config
         if: steps.exists.outputs.found != 'true'
         run: |
-          mkdir -p .kaniko-auth
+          mkdir -p ~/.docker
           printf '{"auths":{"%s":{"auth":"%s"}}}' \
             "${{ vars.HARBOR_HOST }}" \
             "$(printf '%s:%s' '${{ secrets.HARBOR_USER }}' '${{ secrets.HARBOR_TOKEN }}' | base64 -w0)" \
-            > .kaniko-auth/config.json
-      - name: Build and push with kaniko
+            > ~/.docker/config.json
+      - name: Build and push
         # amd64 only — the real CronJob (homelab/service/security-audit.yaml)
         # pins nodeSelector kubernetes.io/arch: amd64.
         if: steps.exists.outputs.found != 'true'
-        uses: docker://gcr.io/kaniko-project/executor:v1.23.2
         env:
-          DOCKER_CONFIG: /github/workspace/.kaniko-auth
-        with:
-          args: >-
-            --dockerfile=security-audit/Dockerfile
-            --context=dir:///github/workspace
-            --destination=${{ vars.HARBOR_HOST }}/library/security-audit:${{ steps.tag.outputs.tag }}
-            --destination=${{ vars.HARBOR_HOST }}/library/security-audit:latest
+          BUILDKIT_HOST: tcp://buildkitd.buildkit.svc.cluster.local:1234
+        run: |
+          docker buildx create --name ci --driver remote "$BUILDKIT_HOST" --use
+          docker buildx build --push --provenance=false --platform linux/amd64 \
+            -f security-audit/Dockerfile \
+            -t ${{ vars.HARBOR_HOST }}/library/security-audit:${{ steps.tag.outputs.tag }} \
+            -t ${{ vars.HARBOR_HOST }}/library/security-audit:latest \
+            .
   lighthouse-image-push:
     # Image for the jdh-lighthouse CronJob (every 10 min). Same scheme as the
     # security audit image: tagged by a hash of lighthouse/, skipped when
@@ -366,24 +359,24 @@ jobs:
       - name: Write Harbor auth config
         if: steps.exists.outputs.found != 'true'
         run: |
-          mkdir -p .kaniko-auth
+          mkdir -p ~/.docker
           printf '{"auths":{"%s":{"auth":"%s"}}}' \
             "${{ vars.HARBOR_HOST }}" \
             "$(printf '%s:%s' '${{ secrets.HARBOR_USER }}' '${{ secrets.HARBOR_TOKEN }}' | base64 -w0)" \
-            > .kaniko-auth/config.json
-      - name: Build and push with kaniko
+            > ~/.docker/config.json
+      - name: Build and push
         # amd64 only: the CronJob (homelab/service/lighthouse.yaml) pins
         # nodeSelector kubernetes.io/arch: amd64.
         if: steps.exists.outputs.found != 'true'
-        uses: docker://gcr.io/kaniko-project/executor:v1.23.2
         env:
-          DOCKER_CONFIG: /github/workspace/.kaniko-auth
-        with:
-          args: >-
-            --dockerfile=lighthouse/Dockerfile
-            --context=dir:///github/workspace/lighthouse
-            --destination=${{ vars.HARBOR_HOST }}/library/lighthouse:${{ steps.tag.outputs.tag }}
-            --destination=${{ vars.HARBOR_HOST }}/library/lighthouse:latest
+          BUILDKIT_HOST: tcp://buildkitd.buildkit.svc.cluster.local:1234
+        run: |
+          docker buildx create --name ci --driver remote "$BUILDKIT_HOST" --use
+          docker buildx build --push --provenance=false --platform linux/amd64 \
+            -f lighthouse/Dockerfile \
+            -t ${{ vars.HARBOR_HOST }}/library/lighthouse:${{ steps.tag.outputs.tag }} \
+            -t ${{ vars.HARBOR_HOST }}/library/lighthouse:latest \
+            lighthouse
   harbor-manifest:
     if: github.event_name == 'push'
     name: Push Multi-Arch Manifest
