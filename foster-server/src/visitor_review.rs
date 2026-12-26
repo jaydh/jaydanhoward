@@ -283,7 +283,13 @@ struct Verdict {
 }
 
 /// Whether to block. `verdict` is None when the model couldn't be asked.
-fn should_block(session: &Session, verdict: Option<&Verdict>, lifted_recently: bool) -> bool {
+/// An IP that's already blocked is left alone: without a verdict it stays a
+/// review candidate, so it would be re-blocked (and re-notified) every run
+/// for as long as the model is down.
+fn should_block(session: &Session, verdict: Option<&Verdict>, already_blocked: bool, lifted_recently: bool) -> bool {
+    if already_blocked {
+        return false;
+    }
     if session.probe_hits >= HARD_PROBE_HITS {
         return true;
     }
@@ -529,6 +535,14 @@ async fn review(bl: &Blocklist) -> anyhow::Result<usize> {
                 save_verdict(bl, s, v).await?;
                 reviewed += 1;
             }
+            // From the database, not `bl.active`: another replica may have
+            // blocked it since the last refresh.
+            let already_blocked: bool = sqlx::query_scalar(
+                "SELECT EXISTS (SELECT 1 FROM ip_blocks WHERE ip = $1 AND lifted_at IS NULL AND expires_at > NOW())",
+            )
+            .bind(&s.ip)
+            .fetch_one(&bl.pool)
+            .await?;
             let lifted_recently: bool = sqlx::query_scalar(
                 "SELECT EXISTS (SELECT 1 FROM ip_blocks WHERE ip = $1 AND lifted_at > NOW() - make_interval(days => $2))",
             )
@@ -536,7 +550,7 @@ async fn review(bl: &Blocklist) -> anyhow::Result<usize> {
             .bind(LIFTED_GRACE_DAYS)
             .fetch_one(&bl.pool)
             .await?;
-            if should_block(s, verdict, lifted_recently) {
+            if should_block(s, verdict, already_blocked, lifted_recently) {
                 let kind = verdict.map(|v| v.kind).filter(|k| *k == Kind::Abusive).unwrap_or(Kind::Scanner);
                 let reason = verdict
                     .map(|v| v.reason.clone())
@@ -1013,26 +1027,33 @@ mod tests {
     #[test]
     fn blocks_need_probe_evidence() {
         // A confident "scanner" verdict alone isn't enough...
-        assert!(!should_block(&session(0), Some(&verdict(Kind::Scanner, 1.0)), false));
-        assert!(!should_block(&session(MIN_PROBE_HITS - 1), Some(&verdict(Kind::Abusive, 1.0)), false));
+        assert!(!should_block(&session(0), Some(&verdict(Kind::Scanner, 1.0)), false, false));
+        assert!(!should_block(&session(MIN_PROBE_HITS - 1), Some(&verdict(Kind::Abusive, 1.0)), false, false));
         // ...it takes probes too, and enough confidence.
-        assert!(should_block(&session(MIN_PROBE_HITS), Some(&verdict(Kind::Scanner, 0.9)), false));
-        assert!(!should_block(&session(MIN_PROBE_HITS), Some(&verdict(Kind::Scanner, 0.5)), false));
+        assert!(should_block(&session(MIN_PROBE_HITS), Some(&verdict(Kind::Scanner, 0.9)), false, false));
+        assert!(!should_block(&session(MIN_PROBE_HITS), Some(&verdict(Kind::Scanner, 0.5)), false, false));
         // Humans and crawlers aren't blocked for a few 404s.
-        assert!(!should_block(&session(20), Some(&verdict(Kind::Human, 1.0)), false));
-        assert!(!should_block(&session(20), Some(&verdict(Kind::Crawler, 1.0)), false));
+        assert!(!should_block(&session(20), Some(&verdict(Kind::Human, 1.0)), false, false));
+        assert!(!should_block(&session(20), Some(&verdict(Kind::Crawler, 1.0)), false, false));
     }
 
     #[test]
     fn hard_evidence_blocks_regardless() {
-        assert!(should_block(&session(HARD_PROBE_HITS), None, false));
-        assert!(should_block(&session(HARD_PROBE_HITS), Some(&verdict(Kind::Human, 1.0)), true));
-        assert!(!should_block(&session(HARD_PROBE_HITS - 1), None, false));
+        assert!(should_block(&session(HARD_PROBE_HITS), None, false, false));
+        assert!(should_block(&session(HARD_PROBE_HITS), Some(&verdict(Kind::Human, 1.0)), false, true));
+        assert!(!should_block(&session(HARD_PROBE_HITS - 1), None, false, false));
+    }
+
+    #[test]
+    fn active_blocks_are_not_repeated() {
+        // Model down (no verdict): the IP comes up again every run.
+        assert!(!should_block(&session(HARD_PROBE_HITS), None, true, false));
+        assert!(!should_block(&session(HARD_PROBE_HITS), Some(&verdict(Kind::Scanner, 1.0)), true, false));
     }
 
     #[test]
     fn lifted_blocks_stay_lifted_short_of_hard_evidence() {
-        assert!(!should_block(&session(20), Some(&verdict(Kind::Scanner, 1.0)), true));
+        assert!(!should_block(&session(20), Some(&verdict(Kind::Scanner, 1.0)), false, true));
     }
 
     #[test]
