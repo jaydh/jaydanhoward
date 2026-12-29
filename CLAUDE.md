@@ -66,7 +66,7 @@ output differs per build, and amd64/arm64 replicas serving different JS/WASM
 pairs breaks hydration. CI builds it once (integration-test job) and passes
 the same files to both image jobs as the `wasm-bundle` artifact.
 
-CI (`.github/workflows/general.yml`) builds and pushes this image (amd64 + arm64) to
+CI (`.github/workflows/general.yml`) builds and pushes this image (amd64 only) to
 Harbor via kaniko on every push to `main`, then creates a multi-arch manifest.
 Kaniko (the runners have no Docker daemon or privileged mode) builds natively only
 — the arm64 image builds on an arm64 runner — and ignores `FROM --platform`. Its
