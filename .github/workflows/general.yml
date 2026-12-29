@@ -231,7 +231,7 @@ jobs:
         # arc-runner-set-k8s (this repo's dedicated runner set) has no
         # Docker-in-Docker sidecar and no privileged pod security context.
         # Images build on the cluster's shared rootless BuildKit (homelab
-        # github-arc/buildkitd.yaml; buildkitd-arm64 for native arm64) via
+        # github-arc/buildkitd.yaml) via
         # buildx's remote driver: the job only needs the docker CLI, and
         # registry credentials stay with it. Layers are cached on the builder.
         run: |
@@ -248,36 +248,6 @@ jobs:
           docker buildx build --push --provenance=false --platform linux/amd64 \
             -f foster-server/Dockerfile \
             -t ${{ vars.HARBOR_HOST }}/library/jaydanhoward:latest-amd64 \
-            --build-arg GIT_SHA=${{ github.sha }}-${{ github.run_attempt }} \
-            .
-  harbor-image-arm64-push:
-    if: github.event_name == 'push'
-    needs: [clippy, security-audit, integration-test]
-    name: Push JDH Image - arm64
-    runs-on: arc-runner-set-arm-k8s
-    container: ${{ vars.RUNNER_IMAGE_URL }}
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-      - name: Download WASM bundle
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: wasm-bundle
-      - name: Write Harbor auth config
-        run: |
-          mkdir -p ~/.docker
-          printf '{"auths":{"%s":{"auth":"%s"}}}' \
-            "${{ vars.HARBOR_HOST }}" \
-            "$(printf '%s:%s' '${{ secrets.HARBOR_USER }}' '${{ secrets.HARBOR_TOKEN }}' | base64 -w0)" \
-            > ~/.docker/config.json
-      - name: Build and push
-        env:
-          BUILDKIT_HOST: tcp://buildkitd-arm64.buildkit.svc.cluster.local:1234
-        run: |
-          docker buildx create --name ci --driver remote "$BUILDKIT_HOST" --use
-          docker buildx build --push --provenance=false --platform linux/arm64 \
-            -f foster-server/Dockerfile \
-            -t ${{ vars.HARBOR_HOST }}/library/jaydanhoward:latest-arm64 \
             --build-arg GIT_SHA=${{ github.sha }}-${{ github.run_attempt }} \
             .
   security-audit-image-push:
@@ -377,12 +347,14 @@ jobs:
             -t ${{ vars.HARBOR_HOST }}/library/lighthouse:${{ steps.tag.outputs.tag }} \
             -t ${{ vars.HARBOR_HOST }}/library/lighthouse:latest \
             lighthouse
+  # amd64 only: the cluster's arm64 nodes (the Pis) were removed 2026-12-29.
+  # Kept as a manifest list so an arch can be added back without changing tags.
   harbor-manifest:
     if: github.event_name == 'push'
     name: Push Multi-Arch Manifest
     runs-on: arc-runner-set-k8s
     container: ${{ vars.RUNNER_IMAGE_URL }}
-    needs: [harbor-image-x86_64-push, harbor-image-arm64-push]
+    needs: [harbor-image-x86_64-push]
     steps:
       - name: Install buildah
         run: |
@@ -401,8 +373,6 @@ jobs:
             buildah manifest create "${{ vars.HARBOR_HOST }}/library/jaydanhoward:${MTAG}"
             buildah manifest add "${{ vars.HARBOR_HOST }}/library/jaydanhoward:${MTAG}" \
               "docker://${{ vars.HARBOR_HOST }}/library/jaydanhoward:latest-amd64"
-            buildah manifest add "${{ vars.HARBOR_HOST }}/library/jaydanhoward:${MTAG}" \
-              "docker://${{ vars.HARBOR_HOST }}/library/jaydanhoward:latest-arm64"
             buildah manifest push --all "${{ vars.HARBOR_HOST }}/library/jaydanhoward:${MTAG}" \
               "docker://${{ vars.HARBOR_HOST }}/library/jaydanhoward:${MTAG}"
           done
