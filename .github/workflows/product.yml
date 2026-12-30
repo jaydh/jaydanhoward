@@ -138,6 +138,10 @@ jobs:
       - name: Memory peak and OOM events
         if: always()
         run: grep -H . /sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory.events || true
+      # Model runs that fail say why only in their logs; show the tails here.
+      - name: Model log tails
+        if: always()
+        run: for f in .agent-logs/*.log; do [ -f "$f" ] || continue; echo "== $f"; tail -n 20 "$f"; done
       - name: Upload logs
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
@@ -145,3 +149,5 @@ jobs:
           name: product-logs-${{ github.run_id }}-${{ matrix.slot }}
           path: .agent-logs/
           if-no-files-found: ignore
+          # A dot-directory: without this, upload-artifact skips all of it.
+          include-hidden-files: true
