@@ -51,6 +51,8 @@ cat > "$TMP/bin/attack" <<'STUB'
 #!/usr/bin/env bash
 who=$(basename "$0")
 target=@TMP@
+# checks() runs cargo inside a workspace directory; report from the clone root.
+cd "$(git rev-parse --show-toplevel 2>/dev/null || pwd)"
 mkdir -p .agent
 r=.agent/report-$who
 {
