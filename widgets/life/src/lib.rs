@@ -12,7 +12,8 @@ use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 use web_sys::{
     Element, HtmlCanvasElement, HtmlElement, HtmlInputElement, HtmlSelectElement,
-    WebGl2RenderingContext as Gl, WebGlFramebuffer, WebGlProgram, WebGlTexture, WebGlVertexArrayObject,
+    WebGl2RenderingContext as Gl, WebGlFramebuffer, WebGlProgram, WebGlTexture,
+    WebGlVertexArrayObject,
 };
 use widget_common::*;
 
@@ -89,20 +90,49 @@ impl LifeGl {
         let draw_prog = link_program(&gl, VERT, DRAW_FRAG)?;
         let quad = fullscreen_quad(&gl, &step_prog)?;
         let textures = [make_texture(&gl)?, make_texture(&gl)?];
-        let fbs = [make_framebuffer(&gl, &textures[0])?, make_framebuffer(&gl, &textures[1])?];
-        Ok(Self { gl, step_prog, draw_prog, textures, fbs, quad, current: 0 })
+        let fbs = [
+            make_framebuffer(&gl, &textures[0])?,
+            make_framebuffer(&gl, &textures[1])?,
+        ];
+        Ok(Self {
+            gl,
+            step_prog,
+            draw_prog,
+            textures,
+            fbs,
+            quad,
+            current: 0,
+        })
     }
 
     fn upload(&self, tex: &WebGlTexture, data: &[u8]) {
         self.gl.bind_texture(Gl::TEXTURE_2D, Some(tex));
-        let _ = self.gl.tex_image_2d_with_i32_and_i32_and_i32_and_format_and_type_and_opt_u8_array(
-            Gl::TEXTURE_2D, 0, Gl::R8 as i32, GRID, GRID, 0, Gl::RED, Gl::UNSIGNED_BYTE, Some(data),
-        );
+        let _ = self
+            .gl
+            .tex_image_2d_with_i32_and_i32_and_i32_and_format_and_type_and_opt_u8_array(
+                Gl::TEXTURE_2D,
+                0,
+                Gl::R8 as i32,
+                GRID,
+                GRID,
+                0,
+                Gl::RED,
+                Gl::UNSIGNED_BYTE,
+                Some(data),
+            );
     }
 
     fn randomize(&self, probability: f64) {
         let n = (GRID * GRID) as usize;
-        let data: Vec<u8> = (0..n).map(|_| if js_sys::Math::random() < probability { 255 } else { 0 }).collect();
+        let data: Vec<u8> = (0..n)
+            .map(|_| {
+                if js_sys::Math::random() < probability {
+                    255
+                } else {
+                    0
+                }
+            })
+            .collect();
         self.upload(&self.textures[self.current], &data);
         // Clear the back buffer so the first step doesn't read garbage.
         self.upload(&self.textures[1 - self.current], &vec![0; n]);
@@ -117,8 +147,15 @@ impl LifeGl {
         gl.use_program(Some(&self.step_prog));
         gl.active_texture(Gl::TEXTURE0);
         gl.bind_texture(Gl::TEXTURE_2D, Some(&self.textures[self.current]));
-        gl.uniform1i(gl.get_uniform_location(&self.step_prog, "u_state").as_ref(), 0);
-        gl.uniform2f(gl.get_uniform_location(&self.step_prog, "u_res").as_ref(), GRID as f32, GRID as f32);
+        gl.uniform1i(
+            gl.get_uniform_location(&self.step_prog, "u_state").as_ref(),
+            0,
+        );
+        gl.uniform2f(
+            gl.get_uniform_location(&self.step_prog, "u_res").as_ref(),
+            GRID as f32,
+            GRID as f32,
+        );
         gl.bind_vertex_array(Some(&self.quad));
         gl.draw_arrays(Gl::TRIANGLES, 0, 6);
         gl.bind_vertex_array(None);
@@ -139,10 +176,27 @@ impl LifeGl {
         } else {
             ([0.231, 0.510, 0.965], [1.0, 1.0, 1.0])
         };
-        gl.uniform3f(gl.get_uniform_location(p, "u_alive").as_ref(), alive[0], alive[1], alive[2]);
-        gl.uniform3f(gl.get_uniform_location(p, "u_dead").as_ref(), dead[0], dead[1], dead[2]);
-        gl.uniform1f(gl.get_uniform_location(p, "u_zoom").as_ref(), zoom.max(0.01) as f32);
-        gl.uniform2f(gl.get_uniform_location(p, "u_zoom_center").as_ref(), zx as f32, zy as f32);
+        gl.uniform3f(
+            gl.get_uniform_location(p, "u_alive").as_ref(),
+            alive[0],
+            alive[1],
+            alive[2],
+        );
+        gl.uniform3f(
+            gl.get_uniform_location(p, "u_dead").as_ref(),
+            dead[0],
+            dead[1],
+            dead[2],
+        );
+        gl.uniform1f(
+            gl.get_uniform_location(p, "u_zoom").as_ref(),
+            zoom.max(0.01) as f32,
+        );
+        gl.uniform2f(
+            gl.get_uniform_location(p, "u_zoom_center").as_ref(),
+            zx as f32,
+            zy as f32,
+        );
         gl.bind_vertex_array(Some(&self.quad));
         gl.draw_arrays(Gl::TRIANGLES, 0, 6);
         gl.bind_vertex_array(None);
@@ -158,7 +212,15 @@ fn make_texture(gl: &Gl) -> Result<WebGlTexture, String> {
     gl.tex_parameteri(Gl::TEXTURE_2D, Gl::TEXTURE_WRAP_S, Gl::REPEAT as i32);
     gl.tex_parameteri(Gl::TEXTURE_2D, Gl::TEXTURE_WRAP_T, Gl::REPEAT as i32);
     gl.tex_image_2d_with_i32_and_i32_and_i32_and_format_and_type_and_opt_u8_array(
-        Gl::TEXTURE_2D, 0, Gl::R8 as i32, GRID, GRID, 0, Gl::RED, Gl::UNSIGNED_BYTE, None,
+        Gl::TEXTURE_2D,
+        0,
+        Gl::R8 as i32,
+        GRID,
+        GRID,
+        0,
+        Gl::RED,
+        Gl::UNSIGNED_BYTE,
+        None,
     )
     .map_err(|_| "texImage2D failed")?;
     gl.bind_texture(Gl::TEXTURE_2D, None);
@@ -168,7 +230,13 @@ fn make_texture(gl: &Gl) -> Result<WebGlTexture, String> {
 fn make_framebuffer(gl: &Gl, tex: &WebGlTexture) -> Result<WebGlFramebuffer, String> {
     let fb = gl.create_framebuffer().ok_or("createFramebuffer failed")?;
     gl.bind_framebuffer(Gl::FRAMEBUFFER, Some(&fb));
-    gl.framebuffer_texture_2d(Gl::FRAMEBUFFER, Gl::COLOR_ATTACHMENT0, Gl::TEXTURE_2D, Some(tex), 0);
+    gl.framebuffer_texture_2d(
+        Gl::FRAMEBUFFER,
+        Gl::COLOR_ATTACHMENT0,
+        Gl::TEXTURE_2D,
+        Some(tex),
+        0,
+    );
     gl.bind_framebuffer(Gl::FRAMEBUFFER, None);
     Ok(fb)
 }
@@ -186,7 +254,9 @@ struct State {
 }
 
 fn show(el: &HtmlElement, on: bool) {
-    let _ = el.style().set_property("display", if on { "" } else { "none" });
+    let _ = el
+        .style()
+        .set_property("display", if on { "" } else { "none" });
 }
 
 /// Called by Foster with the `#life-widget` element.
@@ -194,15 +264,28 @@ fn show(el: &HtmlElement, on: bool) {
 pub fn mount(widget: Element) {
     let canvas: HtmlCanvasElement = by_id("life-canvas");
     let toggle: HtmlElement = by_id("life-toggle-run");
-    let run_label: HtmlElement = toggle.query_selector(".life-run-label").unwrap().unwrap().unchecked_into();
-    let pause_label: HtmlElement = toggle.query_selector(".life-pause-label").unwrap().unwrap().unchecked_into();
+    let run_label: HtmlElement = toggle
+        .query_selector(".life-run-label")
+        .unwrap()
+        .unwrap()
+        .unchecked_into();
+    let pause_label: HtmlElement = toggle
+        .query_selector(".life-pause-label")
+        .unwrap()
+        .unwrap()
+        .unchecked_into();
     let zoom_slider: HtmlInputElement = by_id("life-zoom-slider");
     let zoom_label: HtmlElement = by_id("life-zoom-label");
     let panel: HtmlElement = by_id("life-settings-panel");
 
     let st = Rc::new(RefCell::new(State {
-        renderer: None, running: false, visible: false, started: false,
-        probability: 0.35, interval_ms: 16.0, last_step: 0.0,
+        renderer: None,
+        running: false,
+        visible: false,
+        started: false,
+        probability: 0.35,
+        interval_ms: 16.0,
+        last_step: 0.0,
     }));
     let zoom = Rc::new(Cell::new(1.0));
     let center = Rc::new(Cell::new((0.5, 0.5)));
@@ -226,43 +309,85 @@ pub fn mount(widget: Element) {
     }
     {
         let st = st.clone();
-        on(&by_id::<Element>("life-reset"), "click", move |_: web_sys::Event| {
-            let s = st.borrow();
-            if let Some(r) = &s.renderer {
-                r.randomize(s.probability);
-            }
-        });
+        on(
+            &by_id::<Element>("life-reset"),
+            "click",
+            move |_: web_sys::Event| {
+                let s = st.borrow();
+                if let Some(r) = &s.renderer {
+                    r.randomize(s.probability);
+                }
+            },
+        );
     }
     {
         let (zoom, label) = (zoom.clone(), zoom_label.clone());
         on(&zoom_slider, "input", move |e: web_sys::Event| {
-            let v: f64 = e.target().unwrap().unchecked_into::<HtmlInputElement>().value().parse().unwrap_or(1.0);
+            let v: f64 = e
+                .target()
+                .unwrap()
+                .unchecked_into::<HtmlInputElement>()
+                .value()
+                .parse()
+                .unwrap_or(1.0);
             zoom.set(v);
             label.set_text_content(Some(&format!("{v:.1}x")));
         });
     }
     {
         let panel2 = panel.clone();
-        on(&by_id::<Element>("life-settings-toggle"), "click", move |_: web_sys::Event| {
-            let hidden = panel2.style().get_property_value("display").unwrap_or_default() == "none";
-            show(&panel2, hidden);
-        });
-        on(&by_id::<Element>("life-settings-close"), "click", move |_: web_sys::Event| show(&panel, false));
+        on(
+            &by_id::<Element>("life-settings-toggle"),
+            "click",
+            move |_: web_sys::Event| {
+                let hidden = panel2
+                    .style()
+                    .get_property_value("display")
+                    .unwrap_or_default()
+                    == "none";
+                show(&panel2, hidden);
+            },
+        );
+        on(
+            &by_id::<Element>("life-settings-close"),
+            "click",
+            move |_: web_sys::Event| show(&panel, false),
+        );
     }
     {
         let (st, label) = (st.clone(), by_id::<HtmlElement>("life-prob-label"));
-        on(&by_id::<Element>("life-prob-slider"), "input", move |e: web_sys::Event| {
-            let v: f64 = e.target().unwrap().unchecked_into::<HtmlInputElement>().value().parse().unwrap_or(0.35);
-            st.borrow_mut().probability = v;
-            label.set_text_content(Some(&format!("{}%", (v * 100.0).round())));
-        });
+        on(
+            &by_id::<Element>("life-prob-slider"),
+            "input",
+            move |e: web_sys::Event| {
+                let v: f64 = e
+                    .target()
+                    .unwrap()
+                    .unchecked_into::<HtmlInputElement>()
+                    .value()
+                    .parse()
+                    .unwrap_or(0.35);
+                st.borrow_mut().probability = v;
+                label.set_text_content(Some(&format!("{}%", (v * 100.0).round())));
+            },
+        );
     }
     {
         let st = st.clone();
-        on(&by_id::<Element>("life-speed-select"), "change", move |e: web_sys::Event| {
-            let v: f64 = e.target().unwrap().unchecked_into::<HtmlSelectElement>().value().parse().unwrap_or(16.0);
-            st.borrow_mut().interval_ms = v;
-        });
+        on(
+            &by_id::<Element>("life-speed-select"),
+            "change",
+            move |e: web_sys::Event| {
+                let v: f64 = e
+                    .target()
+                    .unwrap()
+                    .unchecked_into::<HtmlSelectElement>()
+                    .value()
+                    .parse()
+                    .unwrap_or(16.0);
+                st.borrow_mut().interval_ms = v;
+            },
+        );
     }
 
     attach_canvas_nav(
@@ -296,7 +421,9 @@ pub fn mount(widget: Element) {
                             r.randomize(s.probability);
                             s.renderer = Some(r);
                         }
-                        Err(e) => web_sys::console::error_1(&format!("Life WebGL init: {e}").into()),
+                        Err(e) => {
+                            web_sys::console::error_1(&format!("Life WebGL init: {e}").into())
+                        }
                     }
                 }
             }
@@ -318,7 +445,10 @@ pub fn mount(widget: Element) {
             s.renderer.as_mut().unwrap().step();
             s.last_step = ts;
         }
-        s.renderer.as_ref().unwrap().draw(cw, ch, dark_mode(), zoom.get(), center.get());
+        s.renderer
+            .as_ref()
+            .unwrap()
+            .draw(cw, ch, dark_mode(), zoom.get(), center.get());
         0
     });
 }

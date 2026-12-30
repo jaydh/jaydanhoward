@@ -21,7 +21,9 @@ fn f(v: &Value) -> f64 {
 }
 
 fn i(v: &Value) -> i64 {
-    v.as_i64().or_else(|| v.as_f64().map(|x| x as i64)).unwrap_or(0)
+    v.as_i64()
+        .or_else(|| v.as_f64().map(|x| x as i64))
+        .unwrap_or(0)
 }
 
 /// Display text of a JSON scalar: strings unquoted, null as "".
@@ -51,7 +53,11 @@ fn fmt_bytes(bytes: f64) -> String {
 
 /// GB with a TB switch, e.g. "412 GB", "3.6 TB".
 fn fmt_gb(gb: f64) -> String {
-    if gb >= 1000.0 { format!("{:.1} TB", gb / 1000.0) } else { format!("{gb:.0} GB") }
+    if gb >= 1000.0 {
+        format!("{:.1} TB", gb / 1000.0)
+    } else {
+        format!("{gb:.0} GB")
+    }
 }
 
 fn peak(points: &[f64]) -> f64 {
@@ -59,7 +65,11 @@ fn peak(points: &[f64]) -> f64 {
 }
 
 fn pct(used: f64, total: f64) -> f64 {
-    if total > 0.0 { (used / total * 100.0).min(100.0) } else { 0.0 }
+    if total > 0.0 {
+        (used / total * 100.0).min(100.0)
+    } else {
+        0.0
+    }
 }
 
 /// SVG path through `points` scaled into a `w`x`h` box against `max`, with a
@@ -106,11 +116,18 @@ pub fn cluster_view(snap: &Value, updated_at: &str) -> Value {
     let rx = series(&hist["network_rx"]);
     let tx = series(&hist["network_tx"]);
     let net_max = rx.iter().chain(&tx).cloned().fold(0.0, f64::max);
-    let (cpu_h, mem_h, disk_h) = (series(&hist["cpu"]), series(&hist["memory"]), series(&hist["disk"]));
+    let (cpu_h, mem_h, disk_h) = (
+        series(&hist["cpu"]),
+        series(&hist["memory"]),
+        series(&hist["disk"]),
+    );
 
     let cpu_pct = f(&cluster["cpu_usage_percent"]);
     let cores = f(&cluster["cpu_total_cores"]);
-    let (mem_used, mem_total) = (f(&cluster["memory_usage_gb"]), f(&cluster["memory_total_gb"]));
+    let (mem_used, mem_total) = (
+        f(&cluster["memory_usage_gb"]),
+        f(&cluster["memory_total_gb"]),
+    );
     let (disk_used, disk_total) = (f(&cluster["disk_usage_gb"]), f(&cluster["disk_total_gb"]));
     // Storage moves slowly; how much it grew over the window says more than
     // its peak.
@@ -152,9 +169,17 @@ pub fn cluster_view(snap: &Value, updated_at: &str) -> Value {
         .unwrap_or("unknown");
 
     let ha = i(&cf["ha_connections"]);
-    let ha_label = if ha >= EXPECTED_HA_CONNS { "healthy" } else if ha > 0 { "degraded" } else { "down" };
+    let ha_label = if ha >= EXPECTED_HA_CONNS {
+        "healthy"
+    } else if ha > 0 {
+        "degraded"
+    } else {
+        "down"
+    };
 
-    let list = |key: &str, row: &dyn Fn(&Value) -> Value| -> Vec<Value> { arr(&snap[key]).iter().map(row).collect() };
+    let list = |key: &str, row: &dyn Fn(&Value) -> Value| -> Vec<Value> {
+        arr(&snap[key]).iter().map(row).collect()
+    };
 
     // Overview headline numbers + health strip — a separate object only
     // because one json! literal this size exceeds the macro recursion limit.
@@ -237,7 +262,10 @@ mod tests {
 
     #[test]
     fn spark_path_scales_into_box() {
-        assert_eq!(spark_path(&[0.0, 10.0], 10.0, 260.0, 50.0), "M0.0,47.0 L260.0,3.0");
+        assert_eq!(
+            spark_path(&[0.0, 10.0], 10.0, 260.0, 50.0),
+            "M0.0,47.0 L260.0,3.0"
+        );
         assert_eq!(spark_path(&[5.0], 10.0, 260.0, 50.0), "");
     }
 
@@ -254,34 +282,46 @@ mod tests {
 
     #[test]
     fn formats_like_the_old_js() {
-        let v = cluster_view(&json!({
-            "cluster": { "pod_count": 42, "node_count": 3, "healthy_node_count": 3,
-                         "pvcs": [{ "namespace": "db", "name": "pg", "used_bytes": 536870912.0, "capacity_bytes": 2147483648.0 }] },
-            "nodes": [{ "name": "n1", "cpu_usage_percent": 12.34, "memory_usage_gb": 4.0, "memory_total_gb": 16.0 }],
-            "ceph": { "health": 1 },
-            "cloudflared": { "ha_connections": 12, "by_status": [{ "status_code": 200, "req_per_sec": 1.234 }] },
-        }), "12:00:00 UTC");
+        let v = cluster_view(
+            &json!({
+                "cluster": { "pod_count": 42, "node_count": 3, "healthy_node_count": 3,
+                             "pvcs": [{ "namespace": "db", "name": "pg", "used_bytes": 536870912.0, "capacity_bytes": 2147483648.0 }] },
+                "nodes": [{ "name": "n1", "cpu_usage_percent": 12.34, "memory_usage_gb": 4.0, "memory_total_gb": 16.0 }],
+                "ceph": { "health": 1 },
+                "cloudflared": { "ha_connections": 12, "by_status": [{ "status_code": 200, "req_per_sec": 1.234 }] },
+            }),
+            "12:00:00 UTC",
+        );
         assert_eq!(v["pod_count"], 42);
         assert_eq!(v["nodes"][0]["cpu_label"], "12.3%");
         assert_eq!(v["nodes"][0]["mem_width"], "25.0%");
-        assert_eq!(v["pvcs"][0], json!({ "label": "db/pg", "width": "25.0%", "value": "512M / 2.0G" }));
+        assert_eq!(
+            v["pvcs"][0],
+            json!({ "label": "db/pg", "width": "25.0%", "value": "512M / 2.0G" })
+        );
         assert_eq!(v["ceph_health"], "WARN");
         assert_eq!(v["cf_status"], "healthy (12/12 HA conns)");
-        assert_eq!(v["cf_by_status"][0], json!({ "code": "200", "rate": "1.23/s" }));
+        assert_eq!(
+            v["cf_by_status"][0],
+            json!({ "code": "200", "rate": "1.23/s" })
+        );
     }
 
     #[test]
     fn overview_headlines_and_health_strip() {
-        let v = cluster_view(&json!({
-            "cluster": { "cpu_usage_percent": 12.5, "cpu_total_cores": 24.0,
-                         "memory_usage_gb": 30.0, "memory_total_gb": 120.0,
-                         "disk_usage_gb": 900.0, "disk_total_gb": 3600.0,
-                         "network_rx_mbps": 1.25, "network_tx_mbps": 0.5 },
-            "historical": { "series": { "cpu": [5.0, 40.0, 12.0], "memory": [20.0, 25.0],
-                                        "disk": [24.0, 25.0], "network_rx": [1.0, 80.0], "network_tx": [2.0] } },
-            "ceph": { "health": 0 },
-            "cloudflared": { "ha_connections": 3 },
-        }), "");
+        let v = cluster_view(
+            &json!({
+                "cluster": { "cpu_usage_percent": 12.5, "cpu_total_cores": 24.0,
+                             "memory_usage_gb": 30.0, "memory_total_gb": 120.0,
+                             "disk_usage_gb": 900.0, "disk_total_gb": 3600.0,
+                             "network_rx_mbps": 1.25, "network_tx_mbps": 0.5 },
+                "historical": { "series": { "cpu": [5.0, 40.0, 12.0], "memory": [20.0, 25.0],
+                                            "disk": [24.0, 25.0], "network_rx": [1.0, 80.0], "network_tx": [2.0] } },
+                "ceph": { "health": 0 },
+                "cloudflared": { "ha_connections": 3 },
+            }),
+            "",
+        );
         assert_eq!(v["cpu_now"], "12%");
         assert_eq!(v["cpu_detail"], "3.0 of 24 cores · 24h peak 40%");
         assert_eq!(v["mem_now"], "25%");

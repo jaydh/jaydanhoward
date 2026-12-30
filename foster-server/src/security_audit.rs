@@ -16,7 +16,10 @@ const MAX_BODY_SIZE: usize = 1024 * 1024;
 
 /// Stores an uploaded report. Only reachable on the internal ingest port,
 /// behind ServiceAccount-token auth (see `ingest.rs`).
-pub async fn upload_security_audit(State(pool): State<PgPool>, body: axum::body::Bytes) -> Response {
+pub async fn upload_security_audit(
+    State(pool): State<PgPool>,
+    body: axum::body::Bytes,
+) -> Response {
     if body.len() > MAX_BODY_SIZE {
         return (StatusCode::PAYLOAD_TOO_LARGE, "Exceeds 1MB limit").into_response();
     }

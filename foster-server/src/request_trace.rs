@@ -120,12 +120,29 @@ pub async fn trace(headers: &HeaderMap, addr: Option<SocketAddr>) -> RequestTrac
 
 fn iata_city(code: &str) -> Option<&'static str> {
     Some(match code {
-        "SJC" => "San Jose, CA", "LAX" => "Los Angeles, CA", "SFO" => "San Francisco, CA",
-        "SEA" => "Seattle, WA", "DEN" => "Denver, CO", "DFW" => "Dallas, TX", "ORD" => "Chicago, IL",
-        "ATL" => "Atlanta, GA", "IAD" => "Ashburn, VA", "EWR" => "Newark, NJ", "MIA" => "Miami, FL",
-        "LHR" => "London, UK", "AMS" => "Amsterdam, NL", "FRA" => "Frankfurt, DE", "CDG" => "Paris, FR",
-        "MAD" => "Madrid, ES", "MXP" => "Milan, IT", "ARN" => "Stockholm, SE", "SIN" => "Singapore",
-        "NRT" => "Tokyo, JP", "HKG" => "Hong Kong", "SYD" => "Sydney, AU", "GRU" => "São Paulo, BR",
+        "SJC" => "San Jose, CA",
+        "LAX" => "Los Angeles, CA",
+        "SFO" => "San Francisco, CA",
+        "SEA" => "Seattle, WA",
+        "DEN" => "Denver, CO",
+        "DFW" => "Dallas, TX",
+        "ORD" => "Chicago, IL",
+        "ATL" => "Atlanta, GA",
+        "IAD" => "Ashburn, VA",
+        "EWR" => "Newark, NJ",
+        "MIA" => "Miami, FL",
+        "LHR" => "London, UK",
+        "AMS" => "Amsterdam, NL",
+        "FRA" => "Frankfurt, DE",
+        "CDG" => "Paris, FR",
+        "MAD" => "Madrid, ES",
+        "MXP" => "Milan, IT",
+        "ARN" => "Stockholm, SE",
+        "SIN" => "Singapore",
+        "NRT" => "Tokyo, JP",
+        "HKG" => "Hong Kong",
+        "SYD" => "Sydney, AU",
+        "GRU" => "São Paulo, BR",
         "YYZ" => "Toronto, CA",
         _ => return None,
     })
@@ -133,18 +150,32 @@ fn iata_city(code: &str) -> Option<&'static str> {
 
 /// "Chrome · macOS"-style summary of a User-Agent header.
 fn summarize_ua(ua: &str) -> String {
-    let browser = if ua.contains("Edg/") { "Edge" }
-        else if ua.contains("Chrome/") { "Chrome" }
-        else if ua.contains("Firefox/") { "Firefox" }
-        else if ua.contains("Safari/") { "Safari" }
-        else if ua.contains("curl/") { "curl" }
-        else { "Unknown" };
-    let os = if ua.contains("Windows") { "Windows" }
-        else if ua.contains("iPhone") || ua.contains("iPad") { "iOS" }
-        else if ua.contains("Android") { "Android" }
-        else if ua.contains("Mac OS X") { "macOS" }
-        else if ua.contains("Linux") { "Linux" }
-        else { "Unknown" };
+    let browser = if ua.contains("Edg/") {
+        "Edge"
+    } else if ua.contains("Chrome/") {
+        "Chrome"
+    } else if ua.contains("Firefox/") {
+        "Firefox"
+    } else if ua.contains("Safari/") {
+        "Safari"
+    } else if ua.contains("curl/") {
+        "curl"
+    } else {
+        "Unknown"
+    };
+    let os = if ua.contains("Windows") {
+        "Windows"
+    } else if ua.contains("iPhone") || ua.contains("iPad") {
+        "iOS"
+    } else if ua.contains("Android") {
+        "Android"
+    } else if ua.contains("Mac OS X") {
+        "macOS"
+    } else if ua.contains("Linux") {
+        "Linux"
+    } else {
+        "Unknown"
+    };
     format!("{browser} · {os}")
 }
 

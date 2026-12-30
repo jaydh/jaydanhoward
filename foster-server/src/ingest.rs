@@ -51,7 +51,9 @@ fn authorized(status: Option<&TokenReviewStatus>, expected: &str) -> bool {
     let Some(s) = status else { return false };
     s.authenticated == Some(true)
         && s.user.as_ref().and_then(|u| u.username.as_deref()) == Some(expected)
-        && s.audiences.as_ref().is_some_and(|a| a.iter().any(|x| x == AUDIENCE))
+        && s.audiences
+            .as_ref()
+            .is_some_and(|a| a.iter().any(|x| x == AUDIENCE))
 }
 
 async fn review(client: &Client, token: &str) -> Result<Option<TokenReviewStatus>, kube::Error> {
@@ -100,7 +102,9 @@ pub fn router(client: Client, pool: PgPool) -> Router {
     Router::new()
         .route(
             "/api/lighthouse",
-            post(lighthouse::upload_lighthouse_report).layer(lh_auth).layer(lh_limit),
+            post(lighthouse::upload_lighthouse_report)
+                .layer(lh_auth)
+                .layer(lh_limit),
         )
         .route(
             "/api/security-audit",
@@ -119,7 +123,10 @@ mod tests {
     fn status(authenticated: bool, user: &str, audiences: &[&str]) -> TokenReviewStatus {
         TokenReviewStatus {
             authenticated: Some(authenticated),
-            user: Some(UserInfo { username: Some(user.to_owned()), ..Default::default() }),
+            user: Some(UserInfo {
+                username: Some(user.to_owned()),
+                ..Default::default()
+            }),
             audiences: Some(audiences.iter().map(|s| (*s).to_owned()).collect()),
             ..Default::default()
         }
@@ -127,19 +134,32 @@ mod tests {
 
     #[test]
     fn accepts_the_expected_service_account() {
-        assert!(authorized(Some(&status(true, LIGHTHOUSE_SA, &[AUDIENCE])), LIGHTHOUSE_SA));
+        assert!(authorized(
+            Some(&status(true, LIGHTHOUSE_SA, &[AUDIENCE])),
+            LIGHTHOUSE_SA
+        ));
     }
 
     #[test]
     fn rejects_the_other_job() {
-        assert!(!authorized(Some(&status(true, SECURITY_AUDIT_SA, &[AUDIENCE])), LIGHTHOUSE_SA));
+        assert!(!authorized(
+            Some(&status(true, SECURITY_AUDIT_SA, &[AUDIENCE])),
+            LIGHTHOUSE_SA
+        ));
     }
 
     #[test]
     fn rejects_unauthenticated_and_wrong_audience() {
-        assert!(!authorized(Some(&status(false, LIGHTHOUSE_SA, &[AUDIENCE])), LIGHTHOUSE_SA));
         assert!(!authorized(
-            Some(&status(true, LIGHTHOUSE_SA, &["https://kubernetes.default.svc"])),
+            Some(&status(false, LIGHTHOUSE_SA, &[AUDIENCE])),
+            LIGHTHOUSE_SA
+        ));
+        assert!(!authorized(
+            Some(&status(
+                true,
+                LIGHTHOUSE_SA,
+                &["https://kubernetes.default.svc"]
+            )),
             LIGHTHOUSE_SA
         ));
         assert!(!authorized(None, LIGHTHOUSE_SA));
