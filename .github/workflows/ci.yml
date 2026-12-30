@@ -1,4 +1,4 @@
-name: Rust
+name: CI
 on:
   pull_request:
     branches: ["main"]
@@ -14,7 +14,29 @@ env:
   # foster-server/rust-toolchain.toml — some steps run outside that
   # directory, and toolchain-file resolution depends on cwd.
   RUSTUP_TOOLCHAIN: stable
+  # Uncapped, cargo starts a rustc per core and the shared runner node kills
+  # jobs with exit 137 (jaydh/circle#1132). scripts/lint-workflows.py enforces this.
+  CARGO_BUILD_JOBS: "4"
+  RUST_TEST_THREADS: "4"
 jobs:
+  loop-scripts:
+    # The agent loops' own tests (scripts/test-*.sh) and the workflow lint.
+    name: Loop Scripts
+    runs-on: arc-runner-set-k8s
+    container: rust:1-trixie
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - name: Tools
+        run: apt-get update -qq && apt-get install -y -qq jq python3 python3-yaml sudo >/dev/null
+      - name: Workflow lint
+        run: python3 scripts/lint-workflows.py
+      - name: Script tests
+        run: for t in scripts/test-*.sh; do [ "$t" = scripts/test-sandbox.sh ] && continue; echo "== $t"; bash "$t" || exit 1; done
+      # Needs root: it creates real users to prove model code can't reach the
+      # agent scripts' tokens, files or processes (jaydh/circle#1180).
+      - name: Sandbox test
+        run: SANDBOX_TEST_REQUIRED=1 scripts/test-sandbox.sh
   ci-image:
     # Job container for the jobs below, with their toolchains (stable Rust +
     # clippy + wasm32, wasm-pack, cargo-audit, Node, Caddy, Playwright's
@@ -22,6 +44,7 @@ jobs:
     # plus the month; built and pushed only when that tag isn't in Harbor.
     name: CI Image
     runs-on: arc-runner-set-k8s
+    timeout-minutes: 60
     container: ${{ vars.RUNNER_IMAGE_URL }}
     outputs:
       tag: ${{ steps.tag.outputs.tag }}
@@ -63,6 +86,7 @@ jobs:
   security-audit:
     name: Security Audit
     runs-on: arc-runner-set-k8s
+    timeout-minutes: 20
     needs: [ci-image]
     container: ${{ vars.HARBOR_HOST }}/library/jaydanhoward-ci:${{ needs.ci-image.outputs.tag }}
     steps:
@@ -74,6 +98,7 @@ jobs:
   clippy:
     name: Clippy
     runs-on: arc-runner-set-k8s
+    timeout-minutes: 30
     needs: [ci-image]
     container: ${{ vars.HARBOR_HOST }}/library/jaydanhoward-ci:${{ needs.ci-image.outputs.tag }}
     steps:
@@ -85,6 +110,7 @@ jobs:
   integration-test:
     name: Integration Test
     runs-on: arc-runner-set-k8s
+    timeout-minutes: 60
     container: ${{ vars.HARBOR_HOST }}/library/jaydanhoward-ci:${{ needs.ci-image.outputs.tag }}
     needs: [ci-image, clippy]
     services:
@@ -218,6 +244,7 @@ jobs:
     if: github.event_name == 'push'
     name: Push JDH Image - x86_64
     runs-on: arc-runner-set-k8s
+    timeout-minutes: 60
     container: ${{ vars.RUNNER_IMAGE_URL }}
     needs: [clippy, security-audit, integration-test]
     steps:
@@ -259,6 +286,7 @@ jobs:
     if: github.event_name == 'push'
     name: Push Security Audit Image
     runs-on: arc-runner-set-k8s
+    timeout-minutes: 30
     container: ${{ vars.RUNNER_IMAGE_URL }}
     needs: [security-audit]
     steps:
@@ -308,6 +336,7 @@ jobs:
     if: github.event_name == 'push'
     name: Push Lighthouse Image
     runs-on: arc-runner-set-k8s
+    timeout-minutes: 30
     container: ${{ vars.RUNNER_IMAGE_URL }}
     steps:
       - name: Checkout repository
@@ -353,6 +382,7 @@ jobs:
     if: github.event_name == 'push'
     name: Push Multi-Arch Manifest
     runs-on: arc-runner-set-k8s
+    timeout-minutes: 10
     container: ${{ vars.RUNNER_IMAGE_URL }}
     needs: [harbor-image-x86_64-push]
     steps:
