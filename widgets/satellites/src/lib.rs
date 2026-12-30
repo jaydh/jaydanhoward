@@ -11,7 +11,10 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
-use web_sys::{Element, HtmlCanvasElement, HtmlElement, WebGl2RenderingContext as Gl, WebGlBuffer, WebGlProgram};
+use web_sys::{
+    Element, HtmlCanvasElement, HtmlElement, WebGl2RenderingContext as Gl, WebGlBuffer,
+    WebGlProgram,
+};
 use widget_common::*;
 
 const VERT: &str = r#"#version 300 es
@@ -60,31 +63,98 @@ fn is_geo(alt: f64, incl: f64) -> bool {
 }
 
 fn band_index(alt: f64, incl: f64) -> u32 {
-    if is_geo(alt, incl) { 4 } else if alt < 600.0 { 0 } else if alt < 2000.0 { 1 }
-    else if alt < 20000.0 { 2 } else if alt < 35000.0 { 3 } else { 5 }
+    if is_geo(alt, incl) {
+        4
+    } else if alt < 600.0 {
+        0
+    } else if alt < 2000.0 {
+        1
+    } else if alt < 20000.0 {
+        2
+    } else if alt < 35000.0 {
+        3
+    } else {
+        5
+    }
 }
 
 fn color(alt: f64, incl: f64, astranis: bool) -> [f32; 3] {
-    if astranis { return [0.0, 0.86, 0.71]; }
-    if is_geo(alt, incl) { return [1.0, 0.3, 0.3]; }
-    if alt < 600.0 { [0.3, 0.8, 1.0] } else if alt < 2000.0 { [0.5, 1.0, 0.5] }
-    else if alt < 20000.0 { [1.0, 0.8, 0.2] } else if alt < 35000.0 { [1.0, 0.5, 0.2] } else { [0.8, 0.6, 1.0] }
+    if astranis {
+        return [0.0, 0.86, 0.71];
+    }
+    if is_geo(alt, incl) {
+        return [1.0, 0.3, 0.3];
+    }
+    if alt < 600.0 {
+        [0.3, 0.8, 1.0]
+    } else if alt < 2000.0 {
+        [0.5, 1.0, 0.5]
+    } else if alt < 20000.0 {
+        [1.0, 0.8, 0.2]
+    } else if alt < 35000.0 {
+        [1.0, 0.5, 0.2]
+    } else {
+        [0.8, 0.6, 1.0]
+    }
 }
 
 fn perspective(fov_deg: f32, aspect: f32, near: f32, far: f32) -> [f32; 16] {
     let f = 1.0 / (fov_deg.to_radians() / 2.0).tan();
     let nf = 1.0 / (near - far);
-    [f / aspect, 0., 0., 0., 0., f, 0., 0., 0., 0., (far + near) * nf, -1., 0., 0., 2. * far * near * nf, 0.]
+    [
+        f / aspect,
+        0.,
+        0.,
+        0.,
+        0.,
+        f,
+        0.,
+        0.,
+        0.,
+        0.,
+        (far + near) * nf,
+        -1.,
+        0.,
+        0.,
+        2. * far * near * nf,
+        0.,
+    ]
 }
 
 fn look_at(eye: [f32; 3]) -> [f32; 16] {
-    let norm = |v: [f32; 3]| { let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt(); [v[0] / l, v[1] / l, v[2] / l] };
-    let cross = |a: [f32; 3], b: [f32; 3]| [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+    let norm = |v: [f32; 3]| {
+        let l = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+        [v[0] / l, v[1] / l, v[2] / l]
+    };
+    let cross = |a: [f32; 3], b: [f32; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
     let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
     let z = norm(eye); // center is the origin
     let x = norm(cross([0., 1., 0.], z));
     let y = cross(z, x);
-    [x[0], y[0], z[0], 0., x[1], y[1], z[1], 0., x[2], y[2], z[2], 0., -dot(x, eye), -dot(y, eye), -dot(z, eye), 1.]
+    [
+        x[0],
+        y[0],
+        z[0],
+        0.,
+        x[1],
+        y[1],
+        z[1],
+        0.,
+        x[2],
+        y[2],
+        z[2],
+        0.,
+        -dot(x, eye),
+        -dot(y, eye),
+        -dot(z, eye),
+        1.,
+    ]
 }
 
 struct Renderer {
@@ -124,8 +194,19 @@ impl Renderer {
             let theta = lat as f32 * std::f32::consts::PI / lat_b as f32;
             for lon in 0..=lon_b {
                 let phi = lon as f32 * 2.0 * std::f32::consts::PI / lon_b as f32;
-                let (x, y, z) = (phi.cos() * theta.sin(), theta.cos(), phi.sin() * theta.sin());
-                verts.extend([x, y, z, 0.2 + 0.3 * (y + 1.0) / 2.0, 0.4 + 0.3 * (y + 1.0) / 2.0, 0.8]);
+                let (x, y, z) = (
+                    phi.cos() * theta.sin(),
+                    theta.cos(),
+                    phi.sin() * theta.sin(),
+                );
+                verts.extend([
+                    x,
+                    y,
+                    z,
+                    0.2 + 0.3 * (y + 1.0) / 2.0,
+                    0.4 + 0.3 * (y + 1.0) / 2.0,
+                    0.8,
+                ]);
             }
         }
         let mut idx: Vec<u16> = Vec::new();
@@ -137,8 +218,16 @@ impl Renderer {
             }
         }
         let earth = (
-            static_buffer(&gl, Gl::ARRAY_BUFFER, &js_sys::Float32Array::from(&verts[..]))?,
-            static_buffer(&gl, Gl::ELEMENT_ARRAY_BUFFER, &js_sys::Uint16Array::from(&idx[..]))?,
+            static_buffer(
+                &gl,
+                Gl::ARRAY_BUFFER,
+                &js_sys::Float32Array::from(&verts[..]),
+            )?,
+            static_buffer(
+                &gl,
+                Gl::ELEMENT_ARRAY_BUFFER,
+                &js_sys::Uint16Array::from(&idx[..]),
+            )?,
             idx.len() as i32,
         );
 
@@ -149,17 +238,40 @@ impl Renderer {
                 [1.01 * a.cos(), 0.0, 1.01 * a.sin(), 1.0, 0.9, 0.2]
             })
             .collect();
-        let equator = (static_buffer(&gl, Gl::ARRAY_BUFFER, &js_sys::Float32Array::from(&equator[..]))?, segments + 1);
-        let pole_axis: [f32; 18] = [0., -1.2, 0., 1., 0.45, 0.1, 0., 0., 0., 0.6, 0.6, 0.6, 0., 1.2, 0., 1., 1., 1.];
+        let equator = (
+            static_buffer(
+                &gl,
+                Gl::ARRAY_BUFFER,
+                &js_sys::Float32Array::from(&equator[..]),
+            )?,
+            segments + 1,
+        );
+        let pole_axis: [f32; 18] = [
+            0., -1.2, 0., 1., 0.45, 0.1, 0., 0., 0., 0.6, 0.6, 0.6, 0., 1.2, 0., 1., 1., 1.,
+        ];
         let pole_tips: [f32; 12] = [0., 1.25, 0., 1., 1., 1., 0., -1.25, 0., 1., 0.45, 0.1];
         Ok(Self {
-            pole_axis: static_buffer(&gl, Gl::ARRAY_BUFFER, &js_sys::Float32Array::from(&pole_axis[..]))?,
-            pole_tips: static_buffer(&gl, Gl::ARRAY_BUFFER, &js_sys::Float32Array::from(&pole_tips[..]))?,
+            pole_axis: static_buffer(
+                &gl,
+                Gl::ARRAY_BUFFER,
+                &js_sys::Float32Array::from(&pole_axis[..]),
+            )?,
+            pole_tips: static_buffer(
+                &gl,
+                Gl::ARRAY_BUFFER,
+                &js_sys::Float32Array::from(&pole_tips[..]),
+            )?,
             sats: gl.create_buffer().ok_or("createBuffer failed")?,
             astranis: gl.create_buffer().ok_or("createBuffer failed")?,
             counts: (0, 0),
-            gl, prog, earth, equator,
-            cam_h: 0.0, cam_v: 0.5, distance: 18.0, auto_rotate: true,
+            gl,
+            prog,
+            earth,
+            equator,
+            cam_h: 0.0,
+            cam_v: 0.5,
+            distance: 18.0,
+            auto_rotate: true,
         })
     }
 
@@ -176,7 +288,13 @@ impl Renderer {
     fn preset(&mut self, name: &str) {
         self.auto_rotate = false;
         let half_pi = std::f32::consts::FRAC_PI_2;
-        let v = match name { "equator" => 0.0, "north" => half_pi - 0.1, "south" => -(half_pi - 0.1), "oblique" => 0.5, _ => return };
+        let v = match name {
+            "equator" => 0.0,
+            "north" => half_pi - 0.1,
+            "south" => -(half_pi - 0.1),
+            "oblique" => 0.5,
+            _ => return,
+        };
         self.cam_h = 0.0;
         self.cam_v = v;
     }
@@ -185,7 +303,11 @@ impl Renderer {
         for (buf, data) in [(&self.sats, sats), (&self.astranis, astranis)] {
             if !data.is_empty() {
                 self.gl.bind_buffer(Gl::ARRAY_BUFFER, Some(buf));
-                self.gl.buffer_data_with_array_buffer_view(Gl::ARRAY_BUFFER, &js_sys::Float32Array::from(data), Gl::DYNAMIC_DRAW);
+                self.gl.buffer_data_with_array_buffer_view(
+                    Gl::ARRAY_BUFFER,
+                    &js_sys::Float32Array::from(data),
+                    Gl::DYNAMIC_DRAW,
+                );
             }
         }
         self.counts = ((sats.len() / 6) as i32, (astranis.len() / 6) as i32);
@@ -199,9 +321,17 @@ impl Renderer {
             self.cam_h += 0.002;
         }
         let d = self.distance;
-        let eye = [d * self.cam_h.cos() * self.cam_v.cos(), d * self.cam_v.sin(), d * self.cam_h.sin() * self.cam_v.cos()];
+        let eye = [
+            d * self.cam_h.cos() * self.cam_v.cos(),
+            d * self.cam_v.sin(),
+            d * self.cam_h.sin() * self.cam_v.cos(),
+        ];
         let u = |n: &str| gl.get_uniform_location(&self.prog, n);
-        gl.uniform_matrix4fv_with_f32_array(u("uProjectionMatrix").as_ref(), false, &perspective(45.0, aspect, 0.1, 100.0));
+        gl.uniform_matrix4fv_with_f32_array(
+            u("uProjectionMatrix").as_ref(),
+            false,
+            &perspective(45.0, aspect, 0.1, 100.0),
+        );
         gl.uniform_matrix4fv_with_f32_array(u("uModelViewMatrix").as_ref(), false, &look_at(eye));
         let point_size = u("u_point_size");
         let pos_loc = gl.get_attrib_location(&self.prog, "position") as u32;
@@ -248,8 +378,14 @@ fn now() -> f64 {
 }
 
 async fn fetch_snapshot() -> Result<Snapshot, JsValue> {
-    let resp: web_sys::Response = wasm_bindgen_futures::JsFuture::from(window().fetch_with_str("/api/satellites")).await?.dyn_into()?;
-    let text = wasm_bindgen_futures::JsFuture::from(resp.text()?).await?.as_string().unwrap_or_default();
+    let resp: web_sys::Response =
+        wasm_bindgen_futures::JsFuture::from(window().fetch_with_str("/api/satellites"))
+            .await?
+            .dyn_into()?;
+    let text = wasm_bindgen_futures::JsFuture::from(resp.text()?)
+        .await?
+        .as_string()
+        .unwrap_or_default();
     serde_json::from_str(&text).map_err(|e| JsValue::from_str(&e.to_string()))
 }
 
@@ -265,7 +401,10 @@ fn hold_repeat(button: &Element, f: Rc<dyn Fn()>) {
             window().clear_interval_with_handle(i);
         })
     };
-    { let f = f.clone(); on(button, "click", move |_: web_sys::Event| f()); }
+    {
+        let f = f.clone();
+        on(button, "click", move |_: web_sys::Event| f());
+    }
     {
         let (clear, timers) = (clear.clone(), timers.clone());
         on(button, "mousedown", move |_: web_sys::Event| {
@@ -273,11 +412,18 @@ fn hold_repeat(button: &Element, f: Rc<dyn Fn()>) {
             let (f, timers2) = (f.clone(), timers.clone());
             let start = Closure::once_into_js(move || {
                 let tick = Closure::<dyn FnMut()>::new(move || f());
-                let id = window().set_interval_with_callback_and_timeout_and_arguments_0(tick.as_ref().unchecked_ref(), 50).unwrap();
+                let id = window()
+                    .set_interval_with_callback_and_timeout_and_arguments_0(
+                        tick.as_ref().unchecked_ref(),
+                        50,
+                    )
+                    .unwrap();
                 tick.forget();
                 timers2.set((0, id));
             });
-            let id = window().set_timeout_with_callback_and_timeout_and_arguments_0(start.unchecked_ref(), 200).unwrap();
+            let id = window()
+                .set_timeout_with_callback_and_timeout_and_arguments_0(start.unchecked_ref(), 200)
+                .unwrap();
             timers.set((id, 0));
         });
     }
@@ -291,7 +437,11 @@ fn hold_repeat(button: &Element, f: Rc<dyn Fn()>) {
 #[wasm_bindgen]
 pub fn mount(_el: Element) {
     let canvas: HtmlCanvasElement = by_id("sat-canvas");
-    let root: Element = canvas.closest("[fx-machine]").ok().flatten().unwrap_or_else(|| canvas.clone().into());
+    let root: Element = canvas
+        .closest("[fx-machine]")
+        .ok()
+        .flatten()
+        .unwrap_or_else(|| canvas.clone().into());
     canvas.set_width(canvas.client_width().max(1) as u32);
     canvas.set_height(600);
     let renderer = match Renderer::new(&canvas) {
@@ -304,25 +454,60 @@ pub fn mount(_el: Element) {
 
     // Drag to rotate.
     let drag: Rc<Cell<Option<(i32, i32)>>> = Rc::new(Cell::new(None));
-    { let drag = drag.clone(); on(&canvas, "mousedown", move |e: web_sys::MouseEvent| drag.set(Some((e.client_x(), e.client_y())))); }
+    {
+        let drag = drag.clone();
+        on(&canvas, "mousedown", move |e: web_sys::MouseEvent| {
+            drag.set(Some((e.client_x(), e.client_y())))
+        });
+    }
     {
         let (drag, r) = (drag.clone(), renderer.clone());
         on(&canvas, "mousemove", move |e: web_sys::MouseEvent| {
             let Some((lx, ly)) = drag.get() else { return };
-            r.borrow_mut().rotate((e.client_x() - lx) as f32, (e.client_y() - ly) as f32);
+            r.borrow_mut()
+                .rotate((e.client_x() - lx) as f32, (e.client_y() - ly) as f32);
             drag.set(Some((e.client_x(), e.client_y())));
         });
     }
-    { let drag = drag.clone(); on(&window(), "mouseup", move |_: web_sys::Event| drag.set(None)); }
-    { let drag = drag.clone(); on(&canvas, "mouseleave", move |_: web_sys::Event| drag.set(None)); }
+    {
+        let drag = drag.clone();
+        on(&window(), "mouseup", move |_: web_sys::Event| {
+            drag.set(None)
+        });
+    }
+    {
+        let drag = drag.clone();
+        on(&canvas, "mouseleave", move |_: web_sys::Event| {
+            drag.set(None)
+        });
+    }
 
-    { let r = renderer.clone(); hold_repeat(&by_id("sat-zoom-in"), Rc::new(move || r.borrow_mut().adjust_zoom(1.0))); }
-    { let r = renderer.clone(); hold_repeat(&by_id("sat-zoom-out"), Rc::new(move || r.borrow_mut().adjust_zoom(-1.0))); }
-    let presets = document().query_selector_all(".sat-controls-preset button[data-preset]").unwrap();
+    {
+        let r = renderer.clone();
+        hold_repeat(
+            &by_id("sat-zoom-in"),
+            Rc::new(move || r.borrow_mut().adjust_zoom(1.0)),
+        );
+    }
+    {
+        let r = renderer.clone();
+        hold_repeat(
+            &by_id("sat-zoom-out"),
+            Rc::new(move || r.borrow_mut().adjust_zoom(-1.0)),
+        );
+    }
+    let presets = document()
+        .query_selector_all(".sat-controls-preset button[data-preset]")
+        .unwrap();
     for i in 0..presets.length() {
         let btn: HtmlElement = presets.item(i).unwrap().unchecked_into();
-        let (r, name) = (renderer.clone(), btn.dataset().get("preset").unwrap_or_default());
-        on(&btn, "click", move |_: web_sys::Event| r.borrow_mut().preset(&name));
+        let (r, name) = (
+            renderer.clone(),
+            btn.dataset().get("preset").unwrap_or_default(),
+        );
+        on(&btn, "click", move |_: web_sys::Event| {
+            r.borrow_mut().preset(&name)
+        });
     }
 
     // Orbit-band filter + Astranis toggle (per-visitor view state).
@@ -332,7 +517,12 @@ pub fn mount(_el: Element) {
     for i in 0..filters.length() {
         let btn: HtmlElement = filters.item(i).unwrap().unchecked_into();
         let band = btn.dataset().get("band").unwrap_or_default();
-        let (mask, astr, r, b) = (band_mask.clone(), show_astranis.clone(), renderer.clone(), btn.clone());
+        let (mask, astr, r, b) = (
+            band_mask.clone(),
+            show_astranis.clone(),
+            renderer.clone(),
+            btn.clone(),
+        );
         on(&btn, "click", move |_: web_sys::Event| {
             if band == "astranis" {
                 astr.set(!astr.get());
@@ -340,16 +530,24 @@ pub fn mount(_el: Element) {
                 r.borrow_mut().distance = if astr.get() { 18.0 } else { 4.0 };
             } else if let Ok(n) = band.parse::<u32>() {
                 mask.set(mask.get() ^ (1 << n));
-                let _ = b.class_list().toggle_with_force("off", mask.get() & (1 << n) == 0);
+                let _ = b
+                    .class_list()
+                    .toggle_with_force("off", mask.get() & (1 << n) == 0);
             }
         });
     }
 
     let visible = Rc::new(Cell::new(false));
-    { let visible = visible.clone(); on_visibility(&root, move |v| visible.set(v)); }
+    {
+        let visible = visible.clone();
+        on_visibility(&root, move |v| visible.set(v));
+    }
 
     // Poll the shared server snapshot while on screen.
-    let samples = Rc::new(RefCell::new(Samples { prev: None, curr: None }));
+    let samples = Rc::new(RefCell::new(Samples {
+        prev: None,
+        curr: None,
+    }));
     {
         let (samples, visible) = (samples.clone(), visible.clone());
         let poll = Closure::<dyn FnMut()>::new(move || {
@@ -360,21 +558,30 @@ pub fn mount(_el: Element) {
             wasm_bindgen_futures::spawn_local(async move {
                 match fetch_snapshot().await {
                     Ok(snap) if !snap.positions.is_empty() => {
-                        by_id::<HtmlElement>("sat-count").set_text_content(Some(&snap.count.to_string()));
+                        by_id::<HtmlElement>("sat-count")
+                            .set_text_content(Some(&snap.count.to_string()));
                         let mins = (snap.time_ms / 60_000.0).floor() as i64 % 1440;
-                        by_id::<HtmlElement>("sat-time").set_text_content(Some(&format!("{:02}:{:02}", mins / 60, mins % 60)));
+                        by_id::<HtmlElement>("sat-time").set_text_content(Some(&format!(
+                            "{:02}:{:02}",
+                            mins / 60,
+                            mins % 60
+                        )));
                         let mut s = samples.borrow_mut();
                         s.prev = s.curr.take();
                         s.curr = Some((snap, now()));
                     }
                     Ok(_) => {}
-                    Err(e) => web_sys::console::error_2(&"Failed to poll satellite positions".into(), &e),
+                    Err(e) => {
+                        web_sys::console::error_2(&"Failed to poll satellite positions".into(), &e)
+                    }
                 }
             });
         });
         let f: &js_sys::Function = poll.as_ref().unchecked_ref();
         let _ = f.call0(&JsValue::NULL);
-        window().set_interval_with_callback_and_timeout_and_arguments_0(f, POLL_MS).unwrap();
+        window()
+            .set_interval_with_callback_and_timeout_and_arguments_0(f, POLL_MS)
+            .unwrap();
         poll.forget();
     }
 
@@ -387,22 +594,36 @@ pub fn mount(_el: Element) {
         if let Some((curr, curr_at)) = &s.curr {
             // Interpolate between the two latest samples (same satellite
             // order), extrapolating up to 30% past the latest.
-            let lerp = s.prev.as_ref().filter(|(p, _)| p.positions.len() == curr.positions.len()).map(|(p, p_at)| {
-                let span = if curr_at - p_at > 0.0 { curr_at - p_at } else { POLL_MS as f64 };
-                (p, ((now() - curr_at) / span).min(1.3) as f32)
-            });
+            let lerp = s
+                .prev
+                .as_ref()
+                .filter(|(p, _)| p.positions.len() == curr.positions.len())
+                .map(|(p, p_at)| {
+                    let span = if curr_at - p_at > 0.0 {
+                        curr_at - p_at
+                    } else {
+                        POLL_MS as f64
+                    };
+                    (p, ((now() - curr_at) / span).min(1.3) as f32)
+                });
             sats.clear();
             astranis.clear();
             let (mask, show_a) = (band_mask.get(), show_astranis.get());
             for (i, b) in curr.positions.iter().enumerate() {
                 let is_a = ASTRANIS_IDS.contains(&b.norad_id);
-                if (is_a && !show_a) || (!is_a && (mask >> band_index(b.altitude_km, b.inclination_deg)) & 1 == 0) {
+                if (is_a && !show_a)
+                    || (!is_a && (mask >> band_index(b.altitude_km, b.inclination_deg)) & 1 == 0)
+                {
                     continue;
                 }
                 let (x, y, z) = match lerp {
                     Some((p, t)) => {
                         let a = p.positions[i];
-                        (a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t)
+                        (
+                            a.x + (b.x - a.x) * t,
+                            a.y + (b.y - a.y) * t,
+                            a.z + (b.z - a.z) * t,
+                        )
                     }
                     None => (b.x, b.y, b.z),
                 };

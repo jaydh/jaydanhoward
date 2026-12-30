@@ -22,8 +22,8 @@ mod visitors;
 use axum::routing::get;
 use axum::{http::StatusCode, Router};
 use foster_core::MachineBuilder;
-use std::collections::HashMap;
 use futures_util::StreamExt;
+use std::collections::HashMap;
 use std::net::SocketAddr;
 use std::sync::Arc;
 use std::time::Duration;
@@ -72,7 +72,6 @@ async fn main() {
         concat!(env!("CARGO_MANIFEST_DIR"), "/static").to_string()
     };
 
-
     // Content versions of the WASM bundles, stamped into the page's asset
     // URLs (`?v=…`). Cloudflare and browsers cache JS; without versioned URLs
     // a deploy could pair a stale cached foster_client.js with the new .wasm
@@ -81,7 +80,9 @@ async fn main() {
         format!("{pkg_dir}/foster_client.js"),
         format!("{pkg_dir}/foster_client_bg.wasm"),
     ]);
-    let widgets_v = site_middleware::content_version(&site_middleware::files_under(&format!("{static_dir}/widgets")));
+    let widgets_v = site_middleware::content_version(&site_middleware::files_under(&format!(
+        "{static_dir}/widgets"
+    )));
     site_middleware::set_asset_versions(pkg_v.clone(), widgets_v.clone());
     let page = include_str!("../static/index.html")
         .replace("__PKG_V__", &pkg_v)
@@ -109,11 +110,15 @@ async fn main() {
 
     let visitors_machine = {
         let pool_for_reducer = pg_pool.clone();
-        MachineBuilder::new("visitors", "loaded", visitors::fetch_visitor_stats(&pg_pool))
-            .on("loaded", "refresh", "loaded", move |_ctx, _payload| {
-                Ok(visitors::fetch_visitor_stats(&pool_for_reducer))
-            })
-            .build()
+        MachineBuilder::new(
+            "visitors",
+            "loaded",
+            visitors::fetch_visitor_stats(&pg_pool),
+        )
+        .on("loaded", "refresh", "loaded", move |_ctx, _payload| {
+            Ok(visitors::fetch_visitor_stats(&pool_for_reducer))
+        })
+        .build()
     };
 
     // Lighthouse "Load Report" gate: the local "lighthouse" machine below.
@@ -161,7 +166,15 @@ async fn main() {
     // fx-class="<id>:active". On .page, so the nav's theme toggle addresses
     // its machine explicitly (fx-on="click->theme:toggle").
     let spy = {
-        const SECTIONS: [&str; 7] = ["about", "trace", "cluster", "satellites", "life", "path", "photography"];
+        const SECTIONS: [&str; 7] = [
+            "about",
+            "trace",
+            "cluster",
+            "satellites",
+            "life",
+            "path",
+            "photography",
+        ];
         let mut b = MachineBuilder::new("spy", "about", serde_json::json!({}));
         for from in SECTIONS {
             for to in SECTIONS {
@@ -189,31 +202,42 @@ async fn main() {
     let conjunction_last = Arc::new(conjunction::latest_from_db(&pg_pool).await);
     let conjunction_machine = {
         let state = conjunction_state.clone();
-        MachineBuilder::new("conjunction", "live", conjunction::screening_view(&conjunction_last))
-            .on("live", "status", "live", |_, view| Ok(view))
-            .on("live", "start", "live", move |_, _| {
-                conjunction::start(&state);
-                Ok(conjunction::screening_view(&serde_json::json!({ "status": "running" })))
-            })
-            .shared()
-            .build()
+        MachineBuilder::new(
+            "conjunction",
+            "live",
+            conjunction::screening_view(&conjunction_last),
+        )
+        .on("live", "status", "live", |_, view| Ok(view))
+        .on("live", "start", "live", move |_, _| {
+            conjunction::start(&state);
+            Ok(conjunction::screening_view(
+                &serde_json::json!({ "status": "running" }),
+            ))
+        })
+        .shared()
+        .build()
     };
     machines.insert("conjunction".to_string(), conjunction_machine);
 
     // Homelab cluster card: shared, fed once a second (while watched) by the
     // cluster feed below. Each tick replaces the whole display model.
-    let cluster_machine = MachineBuilder::new("cluster", "live", cluster_view::cluster_view(&serde_json::json!({}), ""))
-        .on("live", "tick", "live", |_, view| Ok(view))
-        .shared()
-        .build();
+    let cluster_machine = MachineBuilder::new(
+        "cluster",
+        "live",
+        cluster_view::cluster_view(&serde_json::json!({}), ""),
+    )
+    .on("live", "tick", "live", |_, view| Ok(view))
+    .shared()
+    .build();
     machines.insert("cluster".to_string(), cluster_machine);
 
     // "How You Got Here": per-visitor, filled by the request_event below on
     // every page load and Refresh click.
-    let request_trace_machine = MachineBuilder::new("request_trace", "pending", serde_json::json!({}))
-        .on("pending", "trace", "traced", |_, view| Ok(view))
-        .on("traced", "trace", "traced", |_, view| Ok(view))
-        .build();
+    let request_trace_machine =
+        MachineBuilder::new("request_trace", "pending", serde_json::json!({}))
+            .on("pending", "trace", "traced", |_, view| Ok(view))
+            .on("traced", "trace", "traced", |_, view| Ok(view))
+            .build();
     machines.insert("request_trace".to_string(), request_trace_machine);
 
     // Real 3D satellite tracking — see satellites.rs for the full rationale.
@@ -247,39 +271,40 @@ async fn main() {
         // speed are process-wide atomics), so every visitor sees the same
         // run/pause state and speed.
         MachineBuilder::new("satellites", "running", steps_ctx(12))
-        .state("paused")
-        .on("running", "toggle_run", "paused", move |ctx, _| {
-            running_for_pause.store(false, std::sync::atomic::Ordering::Relaxed);
-            Ok(ctx)
-        })
-        .on("paused", "toggle_run", "running", move |ctx, _| {
-            running_for_resume.store(true, std::sync::atomic::Ordering::Relaxed);
-            Ok(ctx)
-        })
-        .on("running", "speed_up", "running", move |_ctx, _| {
-            let next = (steps_up_running.load(std::sync::atomic::Ordering::Relaxed) * 2).min(96);
-            steps_up_running.store(next, std::sync::atomic::Ordering::Relaxed);
-            Ok(steps_ctx(next))
-        })
-        .on("paused", "speed_up", "paused", move |_ctx, _| {
-            let next = (steps_up_paused.load(std::sync::atomic::Ordering::Relaxed) * 2).min(96);
-            steps_up_paused.store(next, std::sync::atomic::Ordering::Relaxed);
-            Ok(steps_ctx(next))
-        })
-        .on("running", "speed_down", "running", move |_ctx, _| {
-            let cur = steps_down_running.load(std::sync::atomic::Ordering::Relaxed);
-            let next = (cur / 2).max(1);
-            steps_down_running.store(next, std::sync::atomic::Ordering::Relaxed);
-            Ok(steps_ctx(next))
-        })
-        .on("paused", "speed_down", "paused", move |_ctx, _| {
-            let cur = steps_down_paused.load(std::sync::atomic::Ordering::Relaxed);
-            let next = (cur / 2).max(1);
-            steps_down_paused.store(next, std::sync::atomic::Ordering::Relaxed);
-            Ok(steps_ctx(next))
-        })
-        .shared()
-        .build()
+            .state("paused")
+            .on("running", "toggle_run", "paused", move |ctx, _| {
+                running_for_pause.store(false, std::sync::atomic::Ordering::Relaxed);
+                Ok(ctx)
+            })
+            .on("paused", "toggle_run", "running", move |ctx, _| {
+                running_for_resume.store(true, std::sync::atomic::Ordering::Relaxed);
+                Ok(ctx)
+            })
+            .on("running", "speed_up", "running", move |_ctx, _| {
+                let next =
+                    (steps_up_running.load(std::sync::atomic::Ordering::Relaxed) * 2).min(96);
+                steps_up_running.store(next, std::sync::atomic::Ordering::Relaxed);
+                Ok(steps_ctx(next))
+            })
+            .on("paused", "speed_up", "paused", move |_ctx, _| {
+                let next = (steps_up_paused.load(std::sync::atomic::Ordering::Relaxed) * 2).min(96);
+                steps_up_paused.store(next, std::sync::atomic::Ordering::Relaxed);
+                Ok(steps_ctx(next))
+            })
+            .on("running", "speed_down", "running", move |_ctx, _| {
+                let cur = steps_down_running.load(std::sync::atomic::Ordering::Relaxed);
+                let next = (cur / 2).max(1);
+                steps_down_running.store(next, std::sync::atomic::Ordering::Relaxed);
+                Ok(steps_ctx(next))
+            })
+            .on("paused", "speed_down", "paused", move |_ctx, _| {
+                let cur = steps_down_paused.load(std::sync::atomic::Ordering::Relaxed);
+                let next = (cur / 2).max(1);
+                steps_down_paused.store(next, std::sync::atomic::Ordering::Relaxed);
+                Ok(steps_ctx(next))
+            })
+            .shared()
+            .build()
     };
     machines.insert("satellites".to_string(), satellites_machine);
 
@@ -323,7 +348,9 @@ async fn main() {
         Ok(client) => {
             let ingest_app = ingest::router(client, pg_pool.clone());
             tokio::spawn(async move {
-                let listener = tokio::net::TcpListener::bind(("0.0.0.0", ingest::PORT)).await.unwrap();
+                let listener = tokio::net::TcpListener::bind(("0.0.0.0", ingest::PORT))
+                    .await
+                    .unwrap();
                 axum::serve(listener, ingest_app).await.unwrap();
             });
         }
@@ -358,9 +385,15 @@ async fn main() {
     let app = foster_server::Foster::new(machines)
         .feed("cluster", "tick", cluster_feed)
         .feed("conjunction", "status", conjunction_feed)
-        .request_event("request_trace", "trace", |req: foster_server::RequestInfo| async move {
-            request_trace::trace_view(&request_trace::trace(&req.headers, req.remote_addr).await)
-        })
+        .request_event(
+            "request_trace",
+            "trace",
+            |req: foster_server::RequestInfo| async move {
+                request_trace::trace_view(
+                    &request_trace::trace(&req.headers, req.remote_addr).await,
+                )
+            },
+        )
         .router()
         .merge(world_map_router)
         .merge(satellites_router)
@@ -375,7 +408,10 @@ async fn main() {
         ))
         // Outside the visitor log: blocked IPs get the blocked page and
         // aren't logged as visits.
-        .layer(axum::middleware::from_fn_with_state(blocklist, visitor_review::block_middleware))
+        .layer(axum::middleware::from_fn_with_state(
+            blocklist,
+            visitor_review::block_middleware,
+        ))
         .layer(axum::middleware::from_fn(site_middleware::cache_control))
         .layer(axum::middleware::from_fn(site_middleware::security_headers))
         .layer(CompressionLayer::new());
@@ -383,7 +419,10 @@ async fn main() {
     let addr: SocketAddr = "0.0.0.0:8000".parse().unwrap();
     let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
     println!("jaydanhoward (Foster) → http://{addr}");
-    axum::serve(listener, app.into_make_service_with_connect_info::<SocketAddr>())
-        .await
-        .unwrap();
+    axum::serve(
+        listener,
+        app.into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .await
+    .unwrap();
 }

@@ -38,8 +38,12 @@ const MAX_FIELD_LEN: usize = 512;
 /// The site's own machinery rather than page views: Foster's state/SSE
 /// endpoints, the JSON/upload APIs, and static assets.
 fn is_internal(path: &str) -> bool {
-    if matches!(path, "/state" | "/events" | "/transition" | "/health_check" | "/world-map.svg")
-        || ["/api/", "/pkg/", "/widgets/"].iter().any(|p| path.starts_with(p))
+    if matches!(
+        path,
+        "/state" | "/events" | "/transition" | "/health_check" | "/world-map.svg"
+    ) || ["/api/", "/pkg/", "/widgets/"]
+        .iter()
+        .any(|p| path.starts_with(p))
     {
         return true;
     }
@@ -47,8 +51,22 @@ fn is_internal(path: &str) -> bool {
     last.rsplit_once('.').is_some_and(|(_, ext)| {
         matches!(
             ext,
-            "wasm" | "js" | "css" | "woff2" | "woff" | "ttf" | "eot" | "otf" | "png" | "jpg"
-                | "jpeg" | "gif" | "svg" | "ico" | "webp" | "map"
+            "wasm"
+                | "js"
+                | "css"
+                | "woff2"
+                | "woff"
+                | "ttf"
+                | "eot"
+                | "otf"
+                | "png"
+                | "jpg"
+                | "jpeg"
+                | "gif"
+                | "svg"
+                | "ico"
+                | "webp"
+                | "map"
         )
     })
 }
@@ -60,9 +78,29 @@ fn should_log(path: &str, status: u16) -> bool {
 }
 
 const BOT_UA_MARKERS: &[&str] = &[
-    "bot", "crawl", "spider", "slurp", "headless", "lighthouse", "scan", "curl", "wget",
-    "python", "go-http", "okhttp", "axios", "node-fetch", "libwww", "httpclient", "java/",
-    "zgrab", "masscan", "nuclei", "httpx", "censys", "facebookexternalhit",
+    "bot",
+    "crawl",
+    "spider",
+    "slurp",
+    "headless",
+    "lighthouse",
+    "scan",
+    "curl",
+    "wget",
+    "python",
+    "go-http",
+    "okhttp",
+    "axios",
+    "node-fetch",
+    "libwww",
+    "httpclient",
+    "java/",
+    "zgrab",
+    "masscan",
+    "nuclei",
+    "httpx",
+    "censys",
+    "facebookexternalhit",
 ];
 
 /// Request-level bot signals: client errors (probes for files that don't
@@ -120,14 +158,22 @@ impl VisitorLog {
             .filter(|s| !s.is_empty())
             .map(String::from)
             .collect();
-        Self { tx, ignore_ips: Arc::new(ignore_ips) }
+        Self {
+            tx,
+            ignore_ips: Arc::new(ignore_ips),
+        }
     }
 }
 
 pub async fn visitor_logger(State(log): State<VisitorLog>, req: Request, next: Next) -> Response {
     let path = truncate(req.uri().path());
     let (ip, user_agent, referer) = {
-        let header = |name: &str| req.headers().get(name).and_then(|v| v.to_str().ok()).map(truncate);
+        let header = |name: &str| {
+            req.headers()
+                .get(name)
+                .and_then(|v| v.to_str().ok())
+                .map(truncate)
+        };
         let ip = header("cf-connecting-ip")
             .or_else(|| header("x-real-ip"))
             .or_else(|| header("x-forwarded-for"))
@@ -140,7 +186,13 @@ pub async fn visitor_logger(State(log): State<VisitorLog>, req: Request, next: N
 
     let status = response.status().as_u16();
     if should_log(&path, status) && !log.ignore_ips.contains(&ip) {
-        let _ = log.tx.try_send(Visit { ip, path, user_agent, referer, status });
+        let _ = log.tx.try_send(Visit {
+            ip,
+            path,
+            user_agent,
+            referer,
+            status,
+        });
     }
     response
 }
@@ -155,7 +207,11 @@ struct GeoBudget {
 
 impl GeoBudget {
     fn new() -> Self {
-        Self { window_start: Instant::now(), used: 0, paused_until: None }
+        Self {
+            window_start: Instant::now(),
+            used: 0,
+            paused_until: None,
+        }
     }
 
     fn take(&mut self, now: Instant) -> bool {
@@ -213,11 +269,16 @@ async fn lookup_geo(client: &reqwest::Client, budget: &mut GeoBudget, ip: &str) 
         .await
         .ok()?;
     // X-Rl: requests left in this window; X-Ttl: seconds until it resets.
-    let header_num = |name: &str| -> Option<u64> { resp.headers().get(name)?.to_str().ok()?.parse().ok() };
+    let header_num =
+        |name: &str| -> Option<u64> { resp.headers().get(name)?.to_str().ok()?.parse().ok() };
     if resp.status() == reqwest::StatusCode::TOO_MANY_REQUESTS || header_num("x-rl") == Some(0) {
         budget.pause(Duration::from_secs(header_num("x-ttl").unwrap_or(60)));
     }
-    let g = resp.json::<GeoResponse>().await.ok().filter(|g| g.status == "success")?;
+    let g = resp
+        .json::<GeoResponse>()
+        .await
+        .ok()
+        .filter(|g| g.status == "success")?;
     Some(Geo {
         country: g.country,
         country_code: g.country_code,
@@ -232,7 +293,12 @@ async fn lookup_geo(client: &reqwest::Client, budget: &mut GeoBudget, ip: &str) 
 
 /// Cached geo for `ip`, refreshed from ip-api when the cache entry is
 /// missing, stale, or predates the `hosting` flag — budget permitting.
-async fn geo_for(pool: &PgPool, client: &reqwest::Client, budget: &mut GeoBudget, ip: &str) -> Option<Geo> {
+async fn geo_for(
+    pool: &PgPool,
+    client: &reqwest::Client,
+    budget: &mut GeoBudget,
+    ip: &str,
+) -> Option<Geo> {
     let row = sqlx::query(
         r#"SELECT country, country_code, region, city, lat, lon, isp, hosting,
                   (hosting IS NOT NULL AND looked_up_at > NOW() - INTERVAL '30 days') AS fresh
@@ -243,7 +309,9 @@ async fn geo_for(pool: &PgPool, client: &reqwest::Client, budget: &mut GeoBudget
     .await
     .ok()
     .flatten();
-    let fresh = row.as_ref().is_some_and(|r| r.try_get("fresh").unwrap_or(false));
+    let fresh = row
+        .as_ref()
+        .is_some_and(|r| r.try_get("fresh").unwrap_or(false));
     let cached = row.and_then(|r| Geo::from_row(&r).ok());
     if fresh || !budget.take(Instant::now()) {
         return cached;
@@ -286,19 +354,23 @@ async fn write_visits(pool: PgPool, mut rx: mpsc::Receiver<Visit>) {
         let geo = if is_private_ip(&v.ip) {
             Geo::default()
         } else {
-            geo_for(&pool, &client, &mut budget, &v.ip).await.unwrap_or_default()
+            geo_for(&pool, &client, &mut budget, &v.ip)
+                .await
+                .unwrap_or_default()
         };
         // A session-level verdict from visitor_review beats the per-request
         // heuristic (unclear verdicts leave the heuristic in charge).
-        let reviewed: Option<bool> =
-            sqlx::query_scalar("SELECT verdict <> 'human' FROM ip_verdicts WHERE ip = $1 AND verdict <> 'unclear'")
-                .bind(&v.ip)
-                .fetch_optional(&pool)
-                .await
-                .ok()
-                .flatten();
-        let is_bot = reviewed
-            .unwrap_or_else(|| looks_automated(v.user_agent.as_deref(), v.status) || geo.hosting == Some(true));
+        let reviewed: Option<bool> = sqlx::query_scalar(
+            "SELECT verdict <> 'human' FROM ip_verdicts WHERE ip = $1 AND verdict <> 'unclear'",
+        )
+        .bind(&v.ip)
+        .fetch_optional(&pool)
+        .await
+        .ok()
+        .flatten();
+        let is_bot = reviewed.unwrap_or_else(|| {
+            looks_automated(v.user_agent.as_deref(), v.status) || geo.hosting == Some(true)
+        });
         let result = sqlx::query(
             r#"INSERT INTO visitors (ip, path, country, country_code, region, city, lat, lon, isp,
                                      user_agent, referer, status, is_bot)
@@ -336,7 +408,10 @@ async fn prune_old_visits(pool: PgPool) {
             "DELETE FROM ip_geo WHERE looked_up_at < NOW() - make_interval(days => $1)",
         ] {
             match sqlx::query(sql).bind(RETENTION_DAYS).execute(&pool).await {
-                Ok(r) if r.rows_affected() > 0 => println!("visitor retention: {} rows pruned ({sql})", r.rows_affected()),
+                Ok(r) if r.rows_affected() > 0 => println!(
+                    "visitor retention: {} rows pruned ({sql})",
+                    r.rows_affected()
+                ),
                 Ok(_) => {}
                 Err(e) => eprintln!("visitor retention failed: {e}"),
             }
@@ -375,7 +450,13 @@ async fn ranked(pool: &PgPool, sql: &str) -> Vec<Value> {
 
 /// `label` grouped over one class's rows (`class` is a SQL predicate),
 /// ordered by `order` (`ips` or `reqs`).
-async fn ranked_by(pool: &PgPool, class: &str, label: &str, extra: &str, order: &str) -> Vec<Value> {
+async fn ranked_by(
+    pool: &PgPool,
+    class: &str,
+    label: &str,
+    extra: &str,
+    order: &str,
+) -> Vec<Value> {
     ranked(
         pool,
         &format!(
@@ -419,14 +500,17 @@ pub fn fetch_visitor_stats(pool: &PgPool) -> Value {
             // Fail fast (→ "connected": false) if the DB is unreachable.
             sqlx::query("SELECT 1").execute(pool).await?;
 
-            let ips = |class| format!("SELECT COUNT(DISTINCT ip) FROM visitors WHERE {class} AND {WINDOW}");
+            let ips = |class| {
+                format!("SELECT COUNT(DISTINCT ip) FROM visitors WHERE {class} AND {WINDOW}")
+            };
             let countries = |class| {
                 format!(
                     "SELECT COUNT(DISTINCT country_code) FROM visitors
                      WHERE {class} AND country_code IS NOT NULL AND {WINDOW}"
                 )
             };
-            let requests = |class| format!("SELECT COUNT(*) FROM visitors WHERE {class} AND {WINDOW}");
+            let requests =
+                |class| format!("SELECT COUNT(*) FROM visitors WHERE {class} AND {WINDOW}");
 
             let people = scalar(pool, &ips(PEOPLE)).await;
             let visits = scalar(
@@ -443,7 +527,11 @@ pub fn fetch_visitor_stats(pool: &PgPool) -> Value {
             let bot_ips = scalar(pool, &ips(BOTS)).await;
             let bot_countries = scalar(pool, &countries(BOTS)).await;
             let bot_requests = scalar(pool, &requests(BOTS)).await;
-            let probes = scalar(pool, &format!("SELECT COUNT(*) FROM visitors WHERE status = 404 AND {WINDOW}")).await;
+            let probes = scalar(
+                pool,
+                &format!("SELECT COUNT(*) FROM visitors WHERE status = 404 AND {WINDOW}"),
+            )
+            .await;
             let bot_share = match bot_requests + human_requests {
                 0 => "–".to_string(),
                 total => format!("{}%", bot_requests * 100 / total),
@@ -547,7 +635,10 @@ fn project(lon: f64, lat: f64) -> (f64, f64) {
 /// `project` as CSS percentages of the 360x180 map, e.g. `("50.00%", "25.00%")`.
 fn map_percent(lon: f64, lat: f64) -> (String, String) {
     let (x, y) = project(lon, lat);
-    (format!("{:.2}%", x / 360.0 * 100.0), format!("{:.2}%", y / 180.0 * 100.0))
+    (
+        format!("{:.2}%", x / 360.0 * 100.0),
+        format!("{:.2}%", y / 180.0 * 100.0),
+    )
 }
 
 fn ring_to_path(coords: &[Vec<f64>]) -> String {
@@ -570,7 +661,10 @@ fn geometry_paths(geometry: &Value) -> Vec<String> {
                     if let Some(coords) = ring.as_array() {
                         let pts: Vec<Vec<f64>> = coords
                             .iter()
-                            .filter_map(|p| p.as_array().map(|a| a.iter().filter_map(|v| v.as_f64()).collect()))
+                            .filter_map(|p| {
+                                p.as_array()
+                                    .map(|a| a.iter().filter_map(|v| v.as_f64()).collect())
+                            })
                             .collect();
                         paths.push(ring_to_path(&pts));
                     }
@@ -585,7 +679,10 @@ fn geometry_paths(geometry: &Value) -> Vec<String> {
                             if let Some(coords) = ring.as_array() {
                                 let pts: Vec<Vec<f64>> = coords
                                     .iter()
-                                    .filter_map(|p| p.as_array().map(|a| a.iter().filter_map(|v| v.as_f64()).collect()))
+                                    .filter_map(|p| {
+                                        p.as_array()
+                                            .map(|a| a.iter().filter_map(|v| v.as_f64()).collect())
+                                    })
                                     .collect();
                                 paths.push(ring_to_path(&pts));
                             }
@@ -635,7 +732,10 @@ mod tests {
     fn map_percent_corners_and_center() {
         assert_eq!(map_percent(0.0, 0.0), ("50.00%".into(), "50.00%".into()));
         assert_eq!(map_percent(-180.0, 90.0), ("0.00%".into(), "0.00%".into()));
-        assert_eq!(map_percent(180.0, -90.0), ("100.00%".into(), "100.00%".into()));
+        assert_eq!(
+            map_percent(180.0, -90.0),
+            ("100.00%".into(), "100.00%".into())
+        );
     }
 
     #[test]
@@ -659,8 +759,14 @@ mod tests {
         assert!(looks_automated(None, 200));
         assert!(looks_automated(Some(""), 200));
         assert!(looks_automated(Some("curl/8.5.0"), 200));
-        assert!(looks_automated(Some("Mozilla/5.0 (compatible; Googlebot/2.1)"), 200));
-        assert!(looks_automated(Some("Mozilla/5.0 HeadlessChrome/130.0 Chrome-Lighthouse"), 200));
+        assert!(looks_automated(
+            Some("Mozilla/5.0 (compatible; Googlebot/2.1)"),
+            200
+        ));
+        assert!(looks_automated(
+            Some("Mozilla/5.0 HeadlessChrome/130.0 Chrome-Lighthouse"),
+            200
+        ));
     }
 
     #[test]

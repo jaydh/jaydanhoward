@@ -49,12 +49,16 @@ pub struct PrometheusRangeMetric {
 pub fn empty_data() -> PrometheusData {
     PrometheusData {
         status: String::new(),
-        data: PrometheusResult { result_type: String::new(), result: vec![] },
+        data: PrometheusResult {
+            result_type: String::new(),
+            result: vec![],
+        },
     }
 }
 
 pub async fn query_prometheus(query: &str) -> Result<PrometheusData, anyhow::Error> {
-    let base_url = std::env::var("PROMETHEUS_URL").map_err(|_| anyhow::anyhow!("Prometheus URL not defined"))?;
+    let base_url = std::env::var("PROMETHEUS_URL")
+        .map_err(|_| anyhow::anyhow!("Prometheus URL not defined"))?;
     let response = reqwest::Client::new()
         .get(format!("{base_url}/api/v1/query"))
         .query(&[("query", query)])
@@ -72,7 +76,8 @@ pub async fn query_prometheus_range(
     end: i64,
     step: &str,
 ) -> Result<PrometheusRangeData, anyhow::Error> {
-    let base_url = std::env::var("PROMETHEUS_URL").map_err(|_| anyhow::anyhow!("Prometheus URL not defined"))?;
+    let base_url = std::env::var("PROMETHEUS_URL")
+        .map_err(|_| anyhow::anyhow!("Prometheus URL not defined"))?;
     let response = reqwest::Client::new()
         .get(format!("{base_url}/api/v1/query_range"))
         .query(&[

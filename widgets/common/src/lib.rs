@@ -6,8 +6,8 @@ use std::rc::Rc;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen::JsCast;
 use web_sys::{
-    Document, Element, HtmlCanvasElement, WebGl2RenderingContext as Gl, WebGlProgram,
-    WebGlShader, WebGlVertexArrayObject,
+    Document, Element, HtmlCanvasElement, WebGl2RenderingContext as Gl, WebGlProgram, WebGlShader,
+    WebGlVertexArrayObject,
 };
 
 pub fn window() -> web_sys::Window {
@@ -28,25 +28,48 @@ pub fn by_id<T: JsCast>(id: &str) -> T {
 }
 
 /// Add a listener for the widget's lifetime (widgets are never unmounted).
-pub fn on<E: JsCast + 'static>(target: &web_sys::EventTarget, event: &str, mut f: impl FnMut(E) + 'static) {
-    on_with(target, event, false, move |e: web_sys::Event| f(e.unchecked_into()));
+pub fn on<E: JsCast + 'static>(
+    target: &web_sys::EventTarget,
+    event: &str,
+    mut f: impl FnMut(E) + 'static,
+) {
+    on_with(target, event, false, move |e: web_sys::Event| {
+        f(e.unchecked_into())
+    });
 }
 
 /// Like [`on`], but `passive: false`, for handlers that `preventDefault()` (wheel).
-pub fn on_active<E: JsCast + 'static>(target: &web_sys::EventTarget, event: &str, mut f: impl FnMut(E) + 'static) {
-    on_with(target, event, true, move |e: web_sys::Event| f(e.unchecked_into()));
+pub fn on_active<E: JsCast + 'static>(
+    target: &web_sys::EventTarget,
+    event: &str,
+    mut f: impl FnMut(E) + 'static,
+) {
+    on_with(target, event, true, move |e: web_sys::Event| {
+        f(e.unchecked_into())
+    });
 }
 
-fn on_with(target: &web_sys::EventTarget, event: &str, non_passive: bool, f: impl FnMut(web_sys::Event) + 'static) {
+fn on_with(
+    target: &web_sys::EventTarget,
+    event: &str,
+    non_passive: bool,
+    f: impl FnMut(web_sys::Event) + 'static,
+) {
     let cb = Closure::<dyn FnMut(web_sys::Event)>::new(f);
     if non_passive {
         let opts = web_sys::AddEventListenerOptions::new();
         opts.set_passive(false);
         target
-            .add_event_listener_with_callback_and_add_event_listener_options(event, cb.as_ref().unchecked_ref(), &opts)
+            .add_event_listener_with_callback_and_add_event_listener_options(
+                event,
+                cb.as_ref().unchecked_ref(),
+                &opts,
+            )
             .unwrap();
     } else {
-        target.add_event_listener_with_callback(event, cb.as_ref().unchecked_ref()).unwrap();
+        target
+            .add_event_listener_with_callback(event, cb.as_ref().unchecked_ref())
+            .unwrap();
     }
     cb.forget();
 }
@@ -61,7 +84,9 @@ pub fn animate(mut frame: impl FnMut(f64) -> i32 + 'static) {
 
     let request = |slot: &Slot<dyn FnMut(f64)>| {
         let cb = slot.borrow();
-        window().request_animation_frame(cb.as_ref().unwrap().as_ref().unchecked_ref()).unwrap();
+        window()
+            .request_animation_frame(cb.as_ref().unwrap().as_ref().unchecked_ref())
+            .unwrap();
     };
 
     {
@@ -77,7 +102,10 @@ pub fn animate(mut frame: impl FnMut(f64) -> i32 + 'static) {
             } else {
                 let cb = on_timeout.borrow();
                 window()
-                    .set_timeout_with_callback_and_timeout_and_arguments_0(cb.as_ref().unwrap().as_ref().unchecked_ref(), delay)
+                    .set_timeout_with_callback_and_timeout_and_arguments_0(
+                        cb.as_ref().unwrap().as_ref().unchecked_ref(),
+                        delay,
+                    )
                     .unwrap();
             }
         }));
@@ -89,7 +117,8 @@ pub fn animate(mut frame: impl FnMut(f64) -> i32 + 'static) {
 pub fn on_visibility(el: &Element, mut f: impl FnMut(bool) + 'static) {
     let cb = Closure::<dyn FnMut(js_sys::Array)>::new(move |entries: js_sys::Array| {
         for e in entries.iter() {
-            f(e.unchecked_into::<web_sys::IntersectionObserverEntry>().is_intersecting());
+            f(e.unchecked_into::<web_sys::IntersectionObserverEntry>()
+                .is_intersecting());
         }
     });
     let opts = web_sys::IntersectionObserverInit::new();
@@ -102,7 +131,9 @@ pub fn on_visibility(el: &Element, mut f: impl FnMut(bool) + 'static) {
 
 /// Whether the site's dark theme is on (the `dark` class on `<html>`).
 pub fn dark_mode() -> bool {
-    document().document_element().is_some_and(|h| h.class_list().contains("dark"))
+    document()
+        .document_element()
+        .is_some_and(|h| h.class_list().contains("dark"))
 }
 
 pub fn webgl2(canvas: &HtmlCanvasElement) -> Result<Gl, String> {
@@ -146,7 +177,11 @@ pub fn fullscreen_quad(gl: &Gl, prog: &WebGlProgram) -> Result<WebGlVertexArrayO
     let buf = gl.create_buffer().ok_or("createBuffer failed")?;
     gl.bind_buffer(Gl::ARRAY_BUFFER, Some(&buf));
     let verts: [f32; 12] = [-1., -1., 1., -1., -1., 1., -1., 1., 1., -1., 1., 1.];
-    gl.buffer_data_with_array_buffer_view(Gl::ARRAY_BUFFER, &js_sys::Float32Array::from(&verts[..]), Gl::STATIC_DRAW);
+    gl.buffer_data_with_array_buffer_view(
+        Gl::ARRAY_BUFFER,
+        &js_sys::Float32Array::from(&verts[..]),
+        Gl::STATIC_DRAW,
+    );
     let loc = gl.get_attrib_location(prog, "a_pos") as u32;
     gl.enable_vertex_attrib_array(loc);
     gl.vertex_attrib_pointer_with_i32(loc, 2, Gl::FLOAT, false, 0, 0);
@@ -177,15 +212,27 @@ pub fn attach_canvas_nav(canvas: &HtmlCanvasElement, nav: NavHandles, shift_clic
         let (drag, canvas) = (drag.clone(), canvas.clone());
         on(target, "pointerdown", move |e: web_sys::PointerEvent| {
             let r = canvas.get_bounding_client_rect();
-            drag.set(Some((e.client_x() as f64, e.client_y() as f64, r.width(), r.height())));
+            drag.set(Some((
+                e.client_x() as f64,
+                e.client_y() as f64,
+                r.width(),
+                r.height(),
+            )));
             let _ = canvas.set_pointer_capture(e.pointer_id());
             e.prevent_default();
         });
     }
     {
-        let (drag, zoom, center, changed) = (drag.clone(), nav.zoom.clone(), nav.center.clone(), nav.on_change.clone());
+        let (drag, zoom, center, changed) = (
+            drag.clone(),
+            nav.zoom.clone(),
+            nav.center.clone(),
+            nav.on_change.clone(),
+        );
         on(target, "pointermove", move |e: web_sys::PointerEvent| {
-            let Some((lx, ly, w, h)) = drag.get() else { return };
+            let Some((lx, ly, w, h)) = drag.get() else {
+                return;
+            };
             let (x, y) = (e.client_x() as f64, e.client_y() as f64);
             let (dx, dy) = ((x - lx) / w, (y - ly) / h);
             drag.set(Some((x, y, w, h)));
@@ -197,11 +244,18 @@ pub fn attach_canvas_nav(canvas: &HtmlCanvasElement, nav: NavHandles, shift_clic
     }
     {
         let drag = drag.clone();
-        on(target, "pointerup", move |_: web_sys::PointerEvent| drag.set(None));
+        on(target, "pointerup", move |_: web_sys::PointerEvent| {
+            drag.set(None)
+        });
     }
     {
-        let (canvas, zoom, center, on_zoom, changed) =
-            (canvas.clone(), nav.zoom.clone(), nav.center.clone(), nav.on_zoom.clone(), nav.on_change.clone());
+        let (canvas, zoom, center, on_zoom, changed) = (
+            canvas.clone(),
+            nav.zoom.clone(),
+            nav.center.clone(),
+            nav.on_zoom.clone(),
+            nav.on_change.clone(),
+        );
         on_active(target, "wheel", move |e: web_sys::WheelEvent| {
             e.prevent_default();
             let r = canvas.get_bounding_client_rect();
@@ -211,7 +265,13 @@ pub fn attach_canvas_nav(canvas: &HtmlCanvasElement, nav: NavHandles, shift_clic
             let new = (old * if e.delta_y() > 0.0 { 1.0 / 1.15 } else { 1.15 }).clamp(1.0, 16.0);
             let (cx, cy) = center.get();
             let (wx, wy) = ((sx - cx) / old + cx, (sy - cy) / old + cy);
-            let fixed = |w: f64, s: f64| if (new - 1.0).abs() > 1e-4 { (new * w - s) / (new - 1.0) } else { 0.5 };
+            let fixed = |w: f64, s: f64| {
+                if (new - 1.0).abs() > 1e-4 {
+                    (new * w - s) / (new - 1.0)
+                } else {
+                    0.5
+                }
+            };
             zoom.set(new);
             center.set((fixed(wx, sx), fixed(wy, sy)));
             on_zoom(new);
@@ -219,13 +279,21 @@ pub fn attach_canvas_nav(canvas: &HtmlCanvasElement, nav: NavHandles, shift_clic
         });
     }
     if shift_click_recenter {
-        let (canvas, zoom, center, changed) = (canvas.clone(), nav.zoom.clone(), nav.center.clone(), nav.on_change.clone());
+        let (canvas, zoom, center, changed) = (
+            canvas.clone(),
+            nav.zoom.clone(),
+            nav.center.clone(),
+            nav.on_change.clone(),
+        );
         on(target, "click", move |e: web_sys::MouseEvent| {
             if !e.shift_key() {
                 return;
             }
             let r = canvas.get_bounding_client_rect();
-            let (px, py) = ((e.client_x() as f64 - r.left()) / r.width(), (e.client_y() as f64 - r.top()) / r.height());
+            let (px, py) = (
+                (e.client_x() as f64 - r.left()) / r.width(),
+                (e.client_y() as f64 - r.top()) / r.height(),
+            );
             let (ocx, ocy) = center.get();
             let z = zoom.get();
             center.set(((px - ocx) / z + ocx, (py - ocy) / z + ocy));

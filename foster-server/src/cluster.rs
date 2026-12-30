@@ -14,7 +14,9 @@
 //! against real Prometheus response shapes. Live verification against a
 //! real Prometheus happens in milestone 8's in-cluster staging step.
 
-use crate::prometheus_client::{empty_data, parse_prometheus_value, query_prometheus, query_prometheus_range};
+use crate::prometheus_client::{
+    empty_data, parse_prometheus_value, query_prometheus, query_prometheus_range,
+};
 use k8s_openapi::api::batch::v1::Job;
 use kube::api::{Api, ListParams};
 use kube::core::DynamicObject;
@@ -27,15 +29,25 @@ use std::collections::HashMap;
 // ── Cluster metrics (CPU/mem/disk/pod/node + storage) ──────────────────────
 
 async fn fetch_cluster_metrics() -> Value {
-    let cpu_used = parse_prometheus_value("sum(rate(container_cpu_usage_seconds_total{container!=\"\"}[5m]))").await;
+    let cpu_used =
+        parse_prometheus_value("sum(rate(container_cpu_usage_seconds_total{container!=\"\"}[5m]))")
+            .await;
     let cpu_total = parse_prometheus_value("sum(machine_cpu_cores)").await;
-    let memory_used = parse_prometheus_value("sum(container_memory_working_set_bytes{container!=\"\"}) / 1024 / 1024 / 1024").await;
-    let memory_total = parse_prometheus_value("sum(machine_memory_bytes) / 1024 / 1024 / 1024").await;
-    let disk_used = parse_prometheus_value("ceph_cluster_total_used_bytes / 1024 / 1024 / 1024").await;
+    let memory_used = parse_prometheus_value(
+        "sum(container_memory_working_set_bytes{container!=\"\"}) / 1024 / 1024 / 1024",
+    )
+    .await;
+    let memory_total =
+        parse_prometheus_value("sum(machine_memory_bytes) / 1024 / 1024 / 1024").await;
+    let disk_used =
+        parse_prometheus_value("ceph_cluster_total_used_bytes / 1024 / 1024 / 1024").await;
     let disk_total = parse_prometheus_value("ceph_cluster_total_bytes / 1024 / 1024 / 1024").await;
     let pod_count = parse_prometheus_value("count(kube_pod_info{pod!=\"\"})").await as i64;
     let node_count = parse_prometheus_value("count(kube_node_info)").await as i64;
-    let healthy_node_count = parse_prometheus_value("sum(kube_node_status_condition{condition=\"Ready\",status=\"true\"})").await as i64;
+    let healthy_node_count = parse_prometheus_value(
+        "sum(kube_node_status_condition{condition=\"Ready\",status=\"true\"})",
+    )
+    .await as i64;
     let network_rx = parse_prometheus_value(
         "sum(rate(node_network_receive_bytes_total{device!~\"lo|veth.*|docker.*|br-.*|cni.*|tunl.*|cilium.*|lxc.*|flannel.*|dummy.*\"}[5m])) * 8 / 1000000",
     )
@@ -46,8 +58,12 @@ async fn fetch_cluster_metrics() -> Value {
     .await;
 
     let (cap_data, used_data) = tokio::join!(
-        query_prometheus("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes)"),
-        query_prometheus("max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes)"),
+        query_prometheus(
+            "max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_capacity_bytes)"
+        ),
+        query_prometheus(
+            "max by (namespace, persistentvolumeclaim) (kubelet_volume_stats_used_bytes)"
+        ),
     );
     let cap_map: HashMap<(String, String), i64> = cap_data
         .unwrap_or_else(|_| empty_data())
@@ -95,9 +111,13 @@ async fn fetch_cluster_metrics() -> Value {
 // ── Per-node metrics ────────────────────────────────────────────────────────
 
 async fn fetch_node_metrics() -> Vec<Value> {
-    let cpu_data = query_prometheus("sum by (instance) (rate(container_cpu_usage_seconds_total{container!=\"\"}[5m]))").await;
+    let cpu_data = query_prometheus(
+        "sum by (instance) (rate(container_cpu_usage_seconds_total{container!=\"\"}[5m]))",
+    )
+    .await;
     let memory_data = query_prometheus("sum by (instance) (container_memory_working_set_bytes{container!=\"\"}) / 1024 / 1024 / 1024").await;
-    let memory_total_data = query_prometheus("sum by (instance) (machine_memory_bytes) / 1024 / 1024 / 1024").await;
+    let memory_total_data =
+        query_prometheus("sum by (instance) (machine_memory_bytes) / 1024 / 1024 / 1024").await;
     let cpu_capacity_data = query_prometheus("sum by (instance) (machine_cpu_cores)").await;
 
     let mut nodes: HashMap<String, (f64, f64, f64)> = HashMap::new(); // cpu_used, mem_used, mem_total
@@ -105,7 +125,8 @@ async fn fetch_node_metrics() -> Vec<Value> {
     if let Ok(d) = &cpu_data {
         for m in &d.data.result {
             if let Some(node) = m.metric.get("instance") {
-                nodes.entry(node.clone()).or_insert((0.0, 0.0, 0.0)).0 = m.value.1.parse().unwrap_or(0.0);
+                nodes.entry(node.clone()).or_insert((0.0, 0.0, 0.0)).0 =
+                    m.value.1.parse().unwrap_or(0.0);
             }
         }
     }
@@ -173,7 +194,10 @@ static HISTORY_CACHE: std::sync::Mutex<Option<(i64, (Value, Value))>> = std::syn
 /// evaluation timestamp each second, re-sending all five sparkline paths
 /// on every 1s cluster tick and re-running the range queries with it.)
 async fn fetch_historical_metrics() -> (Value, Value) {
-    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_secs() as i64;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs() as i64;
     let end = now - now % HISTORY_STEP_SECS;
     if let Some((cached_end, result)) = HISTORY_CACHE.lock().unwrap().as_ref() {
         if *cached_end == end {
@@ -189,12 +213,18 @@ async fn query_historical_metrics(now: i64) -> (Value, Value) {
     let start = now - 24 * 3600;
     let step = "10m";
 
-    let extract = |r: Result<crate::prometheus_client::PrometheusRangeData, anyhow::Error>| -> Vec<f64> {
-        r.ok()
-            .and_then(|d| d.data.result.into_iter().next())
-            .map(|m| m.values.iter().map(|(_, v)| v.parse().unwrap_or(0.0)).collect())
-            .unwrap_or_default()
-    };
+    let extract =
+        |r: Result<crate::prometheus_client::PrometheusRangeData, anyhow::Error>| -> Vec<f64> {
+            r.ok()
+                .and_then(|d| d.data.result.into_iter().next())
+                .map(|m| {
+                    m.values
+                        .iter()
+                        .map(|(_, v)| v.parse().unwrap_or(0.0))
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
 
     let (cpu, mem, disk, rx, tx) = tokio::join!(
         query_prometheus_range("sum(rate(container_cpu_usage_seconds_total{container!=\"\"}[5m])) / sum(machine_cpu_cores) * 100", start, now, step),
@@ -239,8 +269,10 @@ async fn fetch_ceph_status() -> Value {
     let mon_total = parse_prometheus_value("count(ceph_mon_quorum_status)").await as i64;
     let mgr_active = parse_prometheus_value("sum(ceph_mgr_status == 1)").await as i64;
     let mgr_standby = parse_prometheus_value("sum(ceph_mgr_status == 0)").await as i64;
-    let mds_up = parse_prometheus_value("count(ceph_mds_metadata{fs_state=\"up:active\"})").await as i64;
-    let mds_standby = parse_prometheus_value("count(ceph_mds_metadata{fs_state=~\"up:standby.*\"})").await as i64;
+    let mds_up =
+        parse_prometheus_value("count(ceph_mds_metadata{fs_state=\"up:active\"})").await as i64;
+    let mds_standby =
+        parse_prometheus_value("count(ceph_mds_metadata{fs_state=~\"up:standby.*\"})").await as i64;
     let osd_up = parse_prometheus_value("count(ceph_osd_up == 1)").await as i64;
     let osd_in = parse_prometheus_value("count(ceph_osd_in == 1)").await as i64;
     let osd_total = parse_prometheus_value("count(ceph_osd_up)").await as i64;
@@ -249,16 +281,24 @@ async fn fetch_ceph_status() -> Value {
     let pool_count = parse_prometheus_value("ceph_osdmap_num_pools").await as i64;
     let pg_total = parse_prometheus_value("ceph_osdmap_num_pg").await as i64;
     let pg_clean = parse_prometheus_value("ceph_pg_state{state=\"active+clean\"}").await as i64;
-    let pg_degraded = parse_prometheus_value("sum(ceph_pg_state{state=~\".*degraded.*\"})").await as i64;
-    let pg_recovering = parse_prometheus_value("sum(ceph_pg_state{state=~\".*recovering.*\"})").await as i64;
-    let pg_remapped = parse_prometheus_value("sum(ceph_pg_state{state=~\".*remapped.*\"})").await as i64;
-    let pg_scrubbing = parse_prometheus_value("sum(ceph_pg_state{state=~\".*scrubbing(?!\\+deep).*\"})").await as i64;
-    let pg_deep_scrub = parse_prometheus_value("sum(ceph_pg_state{state=~\".*scrubbing\\+deep.*\"})").await as i64;
+    let pg_degraded =
+        parse_prometheus_value("sum(ceph_pg_state{state=~\".*degraded.*\"})").await as i64;
+    let pg_recovering =
+        parse_prometheus_value("sum(ceph_pg_state{state=~\".*recovering.*\"})").await as i64;
+    let pg_remapped =
+        parse_prometheus_value("sum(ceph_pg_state{state=~\".*remapped.*\"})").await as i64;
+    let pg_scrubbing =
+        parse_prometheus_value("sum(ceph_pg_state{state=~\".*scrubbing(?!\\+deep).*\"})").await
+            as i64;
+    let pg_deep_scrub =
+        parse_prometheus_value("sum(ceph_pg_state{state=~\".*scrubbing\\+deep.*\"})").await as i64;
     let objects_count = parse_prometheus_value("sum(ceph_pool_objects_total)").await;
     let data_used_bytes = parse_prometheus_value("ceph_cluster_total_used_bytes").await;
     let data_total_bytes = parse_prometheus_value("ceph_cluster_total_bytes").await;
-    let read_bytes_per_sec = parse_prometheus_value("sum(irate(ceph_osd_op_r_out_bytes[5m]))").await;
-    let write_bytes_per_sec = parse_prometheus_value("sum(irate(ceph_osd_op_w_in_bytes[5m]))").await;
+    let read_bytes_per_sec =
+        parse_prometheus_value("sum(irate(ceph_osd_op_r_out_bytes[5m]))").await;
+    let write_bytes_per_sec =
+        parse_prometheus_value("sum(irate(ceph_osd_op_w_in_bytes[5m]))").await;
     let read_iops = parse_prometheus_value("sum(irate(ceph_osd_op_r[5m]))").await;
     let write_iops = parse_prometheus_value("sum(irate(ceph_osd_op_w[5m]))").await;
 
@@ -290,13 +330,17 @@ async fn fetch_top_network_pods() -> Vec<Value> {
     for m in tx_data.unwrap_or_else(|_| empty_data()).data.result {
         let ns = m.metric.get("namespace").cloned().unwrap_or_default();
         let pod = m.metric.get("pod").cloned().unwrap_or_default();
-        if pod.is_empty() { continue; }
+        if pod.is_empty() {
+            continue;
+        }
         map.entry((ns, pod)).or_insert((0.0, 0.0)).0 = m.value.1.parse().unwrap_or(0.0);
     }
     for m in rx_data.unwrap_or_else(|_| empty_data()).data.result {
         let ns = m.metric.get("namespace").cloned().unwrap_or_default();
         let pod = m.metric.get("pod").cloned().unwrap_or_default();
-        if pod.is_empty() { continue; }
+        if pod.is_empty() {
+            continue;
+        }
         map.entry((ns, pod)).or_insert((0.0, 0.0)).1 = m.value.1.parse().unwrap_or(0.0);
     }
     let mut pods: Vec<Value> = map
@@ -320,7 +364,12 @@ async fn fetch_cloudflared_status() -> Value {
         query_prometheus("sum(rate(cloudflared_tunnel_request_errors[5m]))"),
     );
     let scalar = |d: Result<crate::prometheus_client::PrometheusData, anyhow::Error>| -> f64 {
-        d.unwrap_or_else(|_| empty_data()).data.result.first().and_then(|m| m.value.1.parse::<f64>().ok()).unwrap_or(0.0)
+        d.unwrap_or_else(|_| empty_data())
+            .data
+            .result
+            .first()
+            .and_then(|m| m.value.1.parse::<f64>().ok())
+            .unwrap_or(0.0)
     };
     let mut by_status: Vec<Value> = code_reqs
         .unwrap_or_else(|_| empty_data())
@@ -333,7 +382,12 @@ async fn fetch_cloudflared_status() -> Value {
             Some(json!({ "status_code": status_code, "req_per_sec": rps }))
         })
         .collect();
-    by_status.sort_by(|a, b| b["req_per_sec"].as_f64().partial_cmp(&a["req_per_sec"].as_f64()).unwrap());
+    by_status.sort_by(|a, b| {
+        b["req_per_sec"]
+            .as_f64()
+            .partial_cmp(&a["req_per_sec"].as_f64())
+            .unwrap()
+    });
 
     json!({
         "ha_connections": scalar(ha) as i64,
@@ -346,10 +400,30 @@ async fn fetch_cloudflared_status() -> Value {
 // ── GitOps (kube) + backup Jobs (kube) — same as the earlier PoC ───────────
 
 const FLUX_TYPES: &[(&str, &str, &str, &str)] = &[
-    ("Kustomization", "kustomize.toolkit.fluxcd.io", "kustomizations", "v1"),
-    ("HelmRelease", "helm.toolkit.fluxcd.io", "helmreleases", "v2"),
-    ("GitRepository", "source.toolkit.fluxcd.io", "gitrepositories", "v1"),
-    ("HelmRepository", "source.toolkit.fluxcd.io", "helmrepositories", "v1"),
+    (
+        "Kustomization",
+        "kustomize.toolkit.fluxcd.io",
+        "kustomizations",
+        "v1",
+    ),
+    (
+        "HelmRelease",
+        "helm.toolkit.fluxcd.io",
+        "helmreleases",
+        "v2",
+    ),
+    (
+        "GitRepository",
+        "source.toolkit.fluxcd.io",
+        "gitrepositories",
+        "v1",
+    ),
+    (
+        "HelmRepository",
+        "source.toolkit.fluxcd.io",
+        "helmrepositories",
+        "v1",
+    ),
     ("HelmChart", "source.toolkit.fluxcd.io", "helmcharts", "v1"),
 ];
 
@@ -389,7 +463,9 @@ async fn fetch_gitops_status(client: &Client) -> Vec<Value> {
     // Total order (namespace included) so the list doesn't reshuffle
     // between ticks — every reorder is a patch op per moved row.
     resources.sort_by(|a, b| {
-        a["ready_icon"].as_str().cmp(&b["ready_icon"].as_str())
+        a["ready_icon"]
+            .as_str()
+            .cmp(&b["ready_icon"].as_str())
             .then(a["kind"].as_str().cmp(&b["kind"].as_str()))
             .then(a["name"].as_str().cmp(&b["name"].as_str()))
             .then(a["namespace"].as_str().cmp(&b["namespace"].as_str()))
@@ -444,7 +520,9 @@ async fn fetch_network_insights(pool: &PgPool) -> Vec<Value> {
 
     rows.iter()
         .map(|r| {
-            let occurred_at: chrono::DateTime<chrono::Utc> = r.try_get("occurred_at").unwrap_or_else(|_| chrono::Utc::now());
+            let occurred_at: chrono::DateTime<chrono::Utc> = r
+                .try_get("occurred_at")
+                .unwrap_or_else(|_| chrono::Utc::now());
             json!({
                 "id": r.try_get::<i64, _>("id").unwrap_or(0),
                 "occurred_at": occurred_at.format("%Y-%m-%d %H:%M UTC").to_string(),
@@ -496,7 +574,8 @@ pub async fn fetch_cluster_snapshot(pool: &PgPool) -> Value {
         None => (vec![], vec![]),
     };
 
-    let (insights, spike_config) = tokio::join!(fetch_network_insights(pool), fetch_spike_config(pool));
+    let (insights, spike_config) =
+        tokio::join!(fetch_network_insights(pool), fetch_spike_config(pool));
 
     json!({
         "cluster": metrics,
@@ -512,4 +591,3 @@ pub async fn fetch_cluster_snapshot(pool: &PgPool) -> Value {
         "kube_connected": kube_client.is_some(),
     })
 }
-

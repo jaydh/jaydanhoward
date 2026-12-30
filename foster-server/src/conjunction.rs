@@ -22,7 +22,7 @@ use std::sync::Arc;
 use std::time::SystemTime;
 use tokio::sync::Mutex;
 
-const MU: f64 = 398_600.4418;
+const MU: f64 = 398_600.441_8;
 const EARTH_RADIUS: f64 = 6_371.0;
 const J2000_UNIX_MS: f64 = 946_728_000_000.0;
 const STEP_MINUTES: f64 = 5.0;
@@ -70,8 +70,15 @@ pub struct ConjunctionAppState {
 }
 
 fn altitude_band(line2: &str) -> (f64, f64) {
-    let e: f64 = line2.get(26..33).map(|s| format!("0.{}", s.trim())).and_then(|s| s.parse().ok()).unwrap_or(0.0);
-    let n_rev_per_day: f64 = line2.get(52..63).and_then(|s| s.trim().parse().ok()).unwrap_or(15.0);
+    let e: f64 = line2
+        .get(26..33)
+        .map(|s| format!("0.{}", s.trim()))
+        .and_then(|s| s.parse().ok())
+        .unwrap_or(0.0);
+    let n_rev_per_day: f64 = line2
+        .get(52..63)
+        .and_then(|s| s.trim().parse().ok())
+        .unwrap_or(15.0);
     let n_rad_s = n_rev_per_day * 2.0 * std::f64::consts::PI / 86_400.0;
     let a = (MU / (n_rad_s * n_rad_s)).cbrt();
     (a * (1.0 - e) - EARTH_RADIUS, a * (1.0 + e) - EARTH_RADIUS)
@@ -98,16 +105,25 @@ unsafe impl Sync for SatProp {}
 
 impl SatProp {
     pub fn new(name: &str, line1: &str, line2: &str) -> Option<Self> {
-        let elements = Elements::from_tle(Some(name.to_string()), line1.as_bytes(), line2.as_bytes()).ok()?;
+        let elements =
+            Elements::from_tle(Some(name.to_string()), line1.as_bytes(), line2.as_bytes()).ok()?;
         let constants = Constants::from_elements(&elements).ok()?;
-        Some(Self { name: name.to_string(), constants, epoch_j2000_years: elements.epoch(), line2: line2.to_string() })
+        Some(Self {
+            name: name.to_string(),
+            constants,
+            epoch_j2000_years: elements.epoch(),
+            line2: line2.to_string(),
+        })
     }
 
     fn eci_pos(&self, time_unix_ms: f64) -> Option<[f64; 3]> {
         let minutes_j2000 = (time_unix_ms - J2000_UNIX_MS) / 60_000.0;
         let epoch_minutes = self.epoch_j2000_years * 365.25 * 24.0 * 60.0;
         let tsince = minutes_j2000 - epoch_minutes;
-        self.constants.propagate(sgp4::MinutesSinceEpoch(tsince)).ok().map(|p| p.position)
+        self.constants
+            .propagate(sgp4::MinutesSinceEpoch(tsince))
+            .ok()
+            .map(|p| p.position)
     }
 }
 
@@ -123,9 +139,19 @@ fn find_tca(a: &SatProp, b: &SatProp, mut lo: f64, mut hi: f64) -> f64 {
     for _ in 0..24 {
         let m1 = lo + (hi - lo) / 3.0;
         let m2 = hi - (hi - lo) / 3.0;
-        let d1 = match (a.eci_pos(m1), b.eci_pos(m1)) { (Some(pa), Some(pb)) => dist(&pa, &pb), _ => f64::MAX };
-        let d2 = match (a.eci_pos(m2), b.eci_pos(m2)) { (Some(pa), Some(pb)) => dist(&pa, &pb), _ => f64::MAX };
-        if d1 < d2 { hi = m2 } else { lo = m1 }
+        let d1 = match (a.eci_pos(m1), b.eci_pos(m1)) {
+            (Some(pa), Some(pb)) => dist(&pa, &pb),
+            _ => f64::MAX,
+        };
+        let d2 = match (a.eci_pos(m2), b.eci_pos(m2)) {
+            (Some(pa), Some(pb)) => dist(&pa, &pb),
+            _ => f64::MAX,
+        };
+        if d1 < d2 {
+            hi = m2
+        } else {
+            lo = m1
+        }
     }
     (lo + hi) / 2.0
 }
@@ -136,11 +162,21 @@ fn propagate_pair(pa: &SatProp, pb: &SatProp, now_unix_ms: f64) -> Vec<Conjuncti
     for i in 0..STEPS {
         let t = now_unix_ms + i as f64 * STEP_MS;
         match (pa.eci_pos(t), pb.eci_pos(t)) {
-            (Some(a), Some(b)) => { pos_a.push(a); pos_b.push(b); }
-            _ => { pos_a.push([f64::MAX, 0.0, 0.0]); pos_b.push([f64::MAX, 0.0, 0.0]); }
+            (Some(a), Some(b)) => {
+                pos_a.push(a);
+                pos_b.push(b);
+            }
+            _ => {
+                pos_a.push([f64::MAX, 0.0, 0.0]);
+                pos_b.push([f64::MAX, 0.0, 0.0]);
+            }
         }
     }
-    let dists: Vec<f64> = pos_a.iter().zip(pos_b.iter()).map(|(a, b)| dist(a, b)).collect();
+    let dists: Vec<f64> = pos_a
+        .iter()
+        .zip(pos_b.iter())
+        .map(|(a, b)| dist(a, b))
+        .collect();
     let mut events = Vec::new();
 
     for i in 1..dists.len().saturating_sub(1) {
@@ -148,11 +184,19 @@ fn propagate_pair(pa: &SatProp, pb: &SatProp, now_unix_ms: f64) -> Vec<Conjuncti
             let t_lo = now_unix_ms + (i as f64 - 1.0) * STEP_MS;
             let t_hi = now_unix_ms + (i as f64 + 1.0) * STEP_MS;
             let tca_ms = find_tca(pa, pb, t_lo, t_hi);
-            let (tca_a, tca_b) = match (pa.eci_pos(tca_ms), pb.eci_pos(tca_ms)) { (Some(a), Some(b)) => (a, b), _ => continue };
+            let (tca_a, tca_b) = match (pa.eci_pos(tca_ms), pb.eci_pos(tca_ms)) {
+                (Some(a), Some(b)) => (a, b),
+                _ => continue,
+            };
             let miss_km = dist(&tca_a, &tca_b) as f32;
 
             const DT_MS: f64 = 30_000.0;
-            let rel_vel = match (pa.eci_pos(tca_ms + DT_MS), pb.eci_pos(tca_ms + DT_MS), pa.eci_pos(tca_ms - DT_MS), pb.eci_pos(tca_ms - DT_MS)) {
+            let rel_vel = match (
+                pa.eci_pos(tca_ms + DT_MS),
+                pb.eci_pos(tca_ms + DT_MS),
+                pa.eci_pos(tca_ms - DT_MS),
+                pb.eci_pos(tca_ms - DT_MS),
+            ) {
                 (Some(a1), Some(b1), Some(a0), Some(b0)) => {
                     let vx = ((a1[0] - b1[0]) - (a0[0] - b0[0])) / (2.0 * DT_MS / 1000.0);
                     let vy = ((a1[1] - b1[1]) - (a0[1] - b0[1])) / (2.0 * DT_MS / 1000.0);
@@ -163,8 +207,11 @@ fn propagate_pair(pa: &SatProp, pb: &SatProp, now_unix_ms: f64) -> Vec<Conjuncti
             };
 
             events.push(ConjunctionEventOut {
-                sat_a: pa.name.clone(), sat_b: pb.name.clone(),
-                tca_unix_ms: tca_ms, miss_distance_km: miss_km, rel_velocity_km_s: rel_vel,
+                sat_a: pa.name.clone(),
+                sat_b: pb.name.clone(),
+                tca_unix_ms: tca_ms,
+                miss_distance_km: miss_km,
+                rel_velocity_km_s: rel_vel,
             });
         }
     }
@@ -202,21 +249,29 @@ fn run_screening_blocking(pool: PgPool) -> Screening {
         .flat_map(|g| fetch_tle_group_blocking(g))
         .collect();
 
-    let props: Vec<Option<SatProp>> = tles.iter().map(|(n, l1, l2)| SatProp::new(n, l1, l2)).collect();
+    let props: Vec<Option<SatProp>> = tles
+        .iter()
+        .map(|(n, l1, l2)| SatProp::new(n, l1, l2))
+        .collect();
     let n = props.len();
     let total_pairs: usize = (0..n).map(|i| n.saturating_sub(i + 1)).sum();
-    let now_unix_ms = started.duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis() as f64;
+    let now_unix_ms = started
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_millis() as f64;
 
     // Single pass per anchor: count Hoots-surviving pairs and collect any
     // real close-approach events from those pairs, together.
     let per_anchor: Vec<(usize, Vec<ConjunctionEventOut>)> = (0..n)
         .into_par_iter()
         .map(|i| {
-            let Some(pa) = &props[i] else { return (0, Vec::new()) };
+            let Some(pa) = &props[i] else {
+                return (0, Vec::new());
+            };
             let mut hoots_count = 0usize;
             let mut events = Vec::new();
-            for j in (i + 1)..n {
-                let Some(pb) = &props[j] else { continue };
+            for pb in props.iter().skip(i + 1) {
+                let Some(pb) = pb else { continue };
                 if !hoots_pass(&pa.line2, &pb.line2) {
                     continue;
                 }
@@ -271,7 +326,13 @@ fn run_screening_blocking(pool: PgPool) -> Screening {
         })
     });
 
-    Screening::Complete { total_pairs, pairs_after_hoots, events_found: events.len(), elapsed_ms, events }
+    Screening::Complete {
+        total_pairs,
+        pairs_after_hoots,
+        events_found: events.len(),
+        elapsed_ms,
+        events,
+    }
 }
 
 /// Kick off a screening pass in the background, unless one is already
@@ -289,7 +350,9 @@ pub fn start(state: &ConjunctionAppState) {
         }
         let result = tokio::task::spawn_blocking(move || run_screening_blocking(pool))
             .await
-            .unwrap_or_else(|e| Screening::Failed { error: e.to_string() });
+            .unwrap_or_else(|e| Screening::Failed {
+                error: e.to_string(),
+            });
         *screening.lock().await = result;
     });
 }
@@ -323,14 +386,16 @@ pub fn screening_view(v: &Value) -> Value {
         .map(Vec::as_slice)
         .unwrap_or(&[])
         .iter()
-        .map(|e| serde_json::json!({
-            "text": format!(
-                "{} vs {} — {:.1} km",
-                e["sat_a"].as_str().unwrap_or(""),
-                e["sat_b"].as_str().unwrap_or(""),
-                e["miss_distance_km"].as_f64().unwrap_or(0.0),
-            ),
-        }))
+        .map(|e| {
+            serde_json::json!({
+                "text": format!(
+                    "{} vs {} — {:.1} km",
+                    e["sat_a"].as_str().unwrap_or(""),
+                    e["sat_b"].as_str().unwrap_or(""),
+                    e["miss_distance_km"].as_f64().unwrap_or(0.0),
+                ),
+            })
+        })
         .collect();
     let mut view = serde_json::json!({ "status": status, "stats": stats, "events": events });
     if status == "running" {
@@ -360,13 +425,16 @@ pub async fn latest_from_db(pool: &PgPool) -> Value {
                 .fetch_all(pool)
                 .await
                 .unwrap_or_default();
-            let events: Vec<Value> = events.iter().map(|e| {
-                serde_json::json!({
-                    "sat_a": e.try_get::<String,_>("sat_a").unwrap_or_default(),
-                    "sat_b": e.try_get::<String,_>("sat_b").unwrap_or_default(),
-                    "miss_distance_km": e.try_get::<f32,_>("miss_distance_km").unwrap_or(0.0),
+            let events: Vec<Value> = events
+                .iter()
+                .map(|e| {
+                    serde_json::json!({
+                        "sat_a": e.try_get::<String,_>("sat_a").unwrap_or_default(),
+                        "sat_b": e.try_get::<String,_>("sat_b").unwrap_or_default(),
+                        "miss_distance_km": e.try_get::<f32,_>("miss_distance_km").unwrap_or(0.0),
+                    })
                 })
-            }).collect();
+                .collect();
             serde_json::json!({
                 "status": "complete",
                 "total_pairs": r.try_get::<i64,_>("total_pairs").unwrap_or(0),

@@ -77,7 +77,8 @@ fn bundle_cache_policy(path: &str, query: Option<&str>) -> Option<&'static str> 
 }
 
 fn has_hash_segment(path: &str) -> bool {
-    path.split('/').any(|seg| seg.len() >= 8 && seg.chars().all(|c| c.is_ascii_hexdigit()))
+    path.split('/')
+        .any(|seg| seg.len() >= 8 && seg.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
 /// Same extension-based policy as the real site, plus versioned caching for
@@ -120,7 +121,9 @@ pub async fn cache_control(req: Request, next: Next) -> Response {
         "public, max-age=86400"
     };
 
-    response.headers_mut().insert(CACHE_CONTROL, HeaderValue::from_static(cache_header));
+    response
+        .headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static(cache_header));
     response
 }
 
@@ -146,17 +149,32 @@ pub async fn security_headers(req: Request, next: Next) -> Response {
     );
     headers.insert(X_FRAME_OPTIONS, HeaderValue::from_static("SAMEORIGIN"));
     headers.insert(X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-    headers.insert(STRICT_TRANSPORT_SECURITY, HeaderValue::from_static("max-age=31536000; includeSubDomains"));
-    headers.insert(REFERRER_POLICY, HeaderValue::from_static("strict-origin-when-cross-origin"));
+    headers.insert(
+        STRICT_TRANSPORT_SECURITY,
+        HeaderValue::from_static("max-age=31536000; includeSubDomains"),
+    );
+    headers.insert(
+        REFERRER_POLICY,
+        HeaderValue::from_static("strict-origin-when-cross-origin"),
+    );
     headers.insert(
         HeaderName::from_static("permissions-policy"),
         HeaderValue::from_static(
             "accelerometer=(), camera=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()",
         ),
     );
-    headers.insert(HeaderName::from_static("x-xss-protection"), HeaderValue::from_static("1; mode=block"));
-    headers.insert(HeaderName::from_static("cross-origin-opener-policy"), HeaderValue::from_static("same-origin"));
-    headers.insert(HeaderName::from_static("cross-origin-resource-policy"), HeaderValue::from_static("same-origin"));
+    headers.insert(
+        HeaderName::from_static("x-xss-protection"),
+        HeaderValue::from_static("1; mode=block"),
+    );
+    headers.insert(
+        HeaderName::from_static("cross-origin-opener-policy"),
+        HeaderValue::from_static("same-origin"),
+    );
+    headers.insert(
+        HeaderName::from_static("cross-origin-resource-policy"),
+        HeaderValue::from_static("same-origin"),
+    );
 
     response
 }
@@ -176,7 +194,10 @@ struct RateLimitState {
 impl RateLimiter {
     pub fn new(max_requests: usize, window: Duration) -> Self {
         Self {
-            state: Arc::new(Mutex::new(RateLimitState { clients: HashMap::new(), last_cleanup: Instant::now() })),
+            state: Arc::new(Mutex::new(RateLimitState {
+                clients: HashMap::new(),
+                last_cleanup: Instant::now(),
+            })),
             max_requests,
             window,
         }
@@ -187,7 +208,9 @@ impl RateLimiter {
         let now = Instant::now();
 
         if now.duration_since(state.last_cleanup) > Duration::from_secs(300) {
-            state.clients.retain(|_, (_, start)| now.duration_since(*start) < self.window);
+            state
+                .clients
+                .retain(|_, (_, start)| now.duration_since(*start) < self.window);
             state.last_cleanup = now;
         }
 
@@ -221,7 +244,11 @@ impl RateLimiter {
             .unwrap_or_else(|| "unknown".to_string());
 
         if !self.check_rate_limit(&ip) {
-            return (StatusCode::TOO_MANY_REQUESTS, "Too many requests. Please try again later.").into_response();
+            return (
+                StatusCode::TOO_MANY_REQUESTS,
+                "Too many requests. Please try again later.",
+            )
+                .into_response();
         }
 
         next.run(req).await
@@ -235,11 +262,26 @@ mod tests {
     #[test]
     fn bundle_policy() {
         set_asset_versions("p1".into(), "w1".into());
-        assert_eq!(bundle_cache_policy("/pkg/foster_client.js", Some("v=p1")), Some("public, max-age=31536000, immutable"));
-        assert_eq!(bundle_cache_policy("/pkg/foster_client.js", Some("v=old")), Some("no-store"));
-        assert_eq!(bundle_cache_policy("/pkg/snippets/x/inline0.js", None), Some("no-cache"));
-        assert_eq!(bundle_cache_policy("/widgets/life/life_widget.js", Some("v=w1")), Some("public, max-age=31536000, immutable"));
-        assert_eq!(bundle_cache_policy("/widgets/life/life_widget_bg.wasm", None), Some("no-cache"));
+        assert_eq!(
+            bundle_cache_policy("/pkg/foster_client.js", Some("v=p1")),
+            Some("public, max-age=31536000, immutable")
+        );
+        assert_eq!(
+            bundle_cache_policy("/pkg/foster_client.js", Some("v=old")),
+            Some("no-store")
+        );
+        assert_eq!(
+            bundle_cache_policy("/pkg/snippets/x/inline0.js", None),
+            Some("no-cache")
+        );
+        assert_eq!(
+            bundle_cache_policy("/widgets/life/life_widget.js", Some("v=w1")),
+            Some("public, max-age=31536000, immutable")
+        );
+        assert_eq!(
+            bundle_cache_policy("/widgets/life/life_widget_bg.wasm", None),
+            Some("no-cache")
+        );
         assert_eq!(bundle_cache_policy("/favicon.ico", Some("v=p1")), None);
     }
 }

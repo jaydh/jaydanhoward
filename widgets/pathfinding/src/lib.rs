@@ -33,13 +33,26 @@ const PATH: u8 = 4;
 const NO_PARENT: u32 = u32::MAX;
 
 #[derive(Clone, Copy, PartialEq)]
-enum Algo { Bfs, Dfs, Corner, Wall, RandomWalk, AStar, Greedy }
+enum Algo {
+    Bfs,
+    Dfs,
+    Corner,
+    Wall,
+    RandomWalk,
+    AStar,
+    Greedy,
+}
 
 impl Algo {
     fn from_attr(s: &str) -> Option<Self> {
         Some(match s {
-            "bfs" => Self::Bfs, "dfs" => Self::Dfs, "corner" => Self::Corner, "wall" => Self::Wall,
-            "randomwalk" => Self::RandomWalk, "astar" => Self::AStar, "greedy" => Self::Greedy,
+            "bfs" => Self::Bfs,
+            "dfs" => Self::Dfs,
+            "corner" => Self::Corner,
+            "wall" => Self::Wall,
+            "randomwalk" => Self::RandomWalk,
+            "astar" => Self::AStar,
+            "greedy" => Self::Greedy,
             _ => return None,
         })
     }
@@ -104,8 +117,10 @@ impl PathRenderer {
         let tex = gl.create_texture().ok_or("createTexture failed")?;
         gl.bind_texture(Gl::TEXTURE_2D, Some(&tex));
         for (k, v) in [
-            (Gl::TEXTURE_MIN_FILTER, Gl::NEAREST), (Gl::TEXTURE_MAG_FILTER, Gl::NEAREST),
-            (Gl::TEXTURE_WRAP_S, Gl::CLAMP_TO_EDGE), (Gl::TEXTURE_WRAP_T, Gl::CLAMP_TO_EDGE),
+            (Gl::TEXTURE_MIN_FILTER, Gl::NEAREST),
+            (Gl::TEXTURE_MAG_FILTER, Gl::NEAREST),
+            (Gl::TEXTURE_WRAP_S, Gl::CLAMP_TO_EDGE),
+            (Gl::TEXTURE_WRAP_T, Gl::CLAMP_TO_EDGE),
         ] {
             gl.tex_parameteri(Gl::TEXTURE_2D, k, v as i32);
         }
@@ -115,14 +130,33 @@ impl PathRenderer {
 
     fn upload(&self, state: &[u8]) {
         self.gl.bind_texture(Gl::TEXTURE_2D, Some(&self.tex));
-        let _ = self.gl.tex_image_2d_with_i32_and_i32_and_i32_and_format_and_type_and_opt_u8_array(
-            Gl::TEXTURE_2D, 0, Gl::R8 as i32, GRID as i32, GRID as i32, 0, Gl::RED, Gl::UNSIGNED_BYTE, Some(state),
-        );
+        let _ = self
+            .gl
+            .tex_image_2d_with_i32_and_i32_and_i32_and_format_and_type_and_opt_u8_array(
+                Gl::TEXTURE_2D,
+                0,
+                Gl::R8 as i32,
+                GRID as i32,
+                GRID as i32,
+                0,
+                Gl::RED,
+                Gl::UNSIGNED_BYTE,
+                Some(state),
+            );
         self.gl.bind_texture(Gl::TEXTURE_2D, None);
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn draw(&self, w: i32, h: i32, dark: bool, start: (usize, usize), end: (usize, usize), zoom: f64, (zx, zy): (f64, f64)) {
+    fn draw(
+        &self,
+        w: i32,
+        h: i32,
+        dark: bool,
+        start: (usize, usize),
+        end: (usize, usize),
+        zoom: f64,
+        (zx, zy): (f64, f64),
+    ) {
         let gl = &self.gl;
         gl.viewport(0, 0, w, h);
         gl.use_program(Some(&self.prog));
@@ -131,15 +165,27 @@ impl PathRenderer {
         let u = |n: &str| gl.get_uniform_location(&self.prog, n);
         gl.uniform1i(u("u_state").as_ref(), 0);
         let (vis, bg, wall) = if dark {
-            ([0.376, 0.647, 0.980], [0.067, 0.094, 0.153], [0.310, 0.400, 0.502])
+            (
+                [0.376, 0.647, 0.980],
+                [0.067, 0.094, 0.153],
+                [0.310, 0.400, 0.502],
+            )
         } else {
-            ([0.231, 0.510, 0.965], [0.973, 0.980, 0.988], [0.180, 0.224, 0.286])
+            (
+                [0.231, 0.510, 0.965],
+                [0.973, 0.980, 0.988],
+                [0.180, 0.224, 0.286],
+            )
         };
         gl.uniform3f(u("u_visited").as_ref(), vis[0], vis[1], vis[2]);
         gl.uniform3f(u("u_bg").as_ref(), bg[0], bg[1], bg[2]);
         gl.uniform3f(u("u_wall").as_ref(), wall[0], wall[1], wall[2]);
         let g = GRID as f32;
-        gl.uniform2f(u("u_start").as_ref(), start.0 as f32 / g, start.1 as f32 / g);
+        gl.uniform2f(
+            u("u_start").as_ref(),
+            start.0 as f32 / g,
+            start.1 as f32 / g,
+        );
         gl.uniform2f(u("u_end").as_ref(), end.0 as f32 / g, end.1 as f32 / g);
         gl.uniform2f(u("u_res").as_ref(), g, g);
         gl.uniform1f(u("u_zoom").as_ref(), zoom.max(0.01) as f32);
@@ -180,7 +226,11 @@ fn make_grid() -> Grid {
             ei = rand_below(passable.len());
         }
         let xy = |i: usize| (i % GRID, i / GRID);
-        return Grid { start: xy(passable[si]), end: xy(passable[ei]), base };
+        return Grid {
+            start: xy(passable[si]),
+            end: xy(passable[ei]),
+            base,
+        };
     }
 }
 
@@ -204,9 +254,17 @@ struct AlgoRun {
 impl AlgoRun {
     fn new(g: &Grid) -> Self {
         Self {
-            state: g.base.clone(), parent: vec![NO_PARENT; GRID * GRID], queue: Vec::new(), head: 0,
-            start: g.start, end: g.end, initialized: false, done: false, steps: 0,
-            completion_steps: None, current: g.start,
+            state: g.base.clone(),
+            parent: vec![NO_PARENT; GRID * GRID],
+            queue: Vec::new(),
+            head: 0,
+            start: g.start,
+            end: g.end,
+            initialized: false,
+            done: false,
+            steps: 0,
+            completion_steps: None,
+            current: g.start,
         }
     }
 
@@ -236,7 +294,11 @@ impl AlgoRun {
     }
 
     fn corner_dist(i: usize) -> usize {
-        [0, GRID - 1, GRID * (GRID - 1), GRID * GRID - 1].into_iter().map(|c| Self::manhattan(i, c)).min().unwrap()
+        [0, GRID - 1, GRID * (GRID - 1), GRID * GRID - 1]
+            .into_iter()
+            .map(|c| Self::manhattan(i, c))
+            .min()
+            .unwrap()
     }
 
     fn step(&mut self, algo: Algo) {
@@ -284,7 +346,9 @@ impl AlgoRun {
             return;
         }
 
-        let mut viable: Vec<usize> = Self::neighbors(current).filter(|&n| self.state[n] == UNVISITED).collect();
+        let mut viable: Vec<usize> = Self::neighbors(current)
+            .filter(|&n| self.state[n] == UNVISITED)
+            .collect();
         for &n in &viable {
             self.state[n] = FRONTIER;
             self.parent[n] = current as u32;
@@ -372,7 +436,10 @@ impl State {
         zoom.set(1.0);
         set_zoom_ui(1.0);
         let g = GRID as f64;
-        let center = ((grid.start.0 as f64 + grid.end.0 as f64) / g * 0.5, (grid.start.1 as f64 + grid.end.1 as f64) / g * 0.5);
+        let center = (
+            (grid.start.0 as f64 + grid.end.0 as f64) / g * 0.5,
+            (grid.start.1 as f64 + grid.end.1 as f64) / g * 0.5,
+        );
         let mut fresh = Vec::with_capacity(self.panels.len());
         for p in &mut self.panels {
             fresh.push(p.renderer.is_none());
@@ -385,7 +452,9 @@ impl State {
                 p.canvas.set_height(p.canvas.client_height().max(1) as u32);
                 match PathRenderer::new(&p.canvas) {
                     Ok(r) => p.renderer = Some(r),
-                    Err(e) => web_sys::console::error_1(&format!("pathfinding WebGL init: {e}").into()),
+                    Err(e) => {
+                        web_sys::console::error_1(&format!("pathfinding WebGL init: {e}").into())
+                    }
                 }
             }
         }
@@ -406,14 +475,26 @@ pub fn mount(root: Element) {
                     algo: Algo::from_attr(&el.get_attribute("data-algo")?)?,
                     canvas: el.query_selector("canvas").ok()??.unchecked_into(),
                     meta: el.query_selector(".pf-meta").ok()??.unchecked_into(),
-                    renderer: None, run: None, center: Rc::new(Cell::new((0.5, 0.5))), frame_count: 0, fps: 0,
+                    renderer: None,
+                    run: None,
+                    center: Rc::new(Cell::new((0.5, 0.5))),
+                    frame_count: 0,
+                    fps: 0,
                 })
             })
             .collect()
     };
     let st = Rc::new(RefCell::new(State {
-        panels, running: false, visible: false, started: false, following: false, dirty: true,
-        blind_order: Vec::new(), informed_order: Vec::new(), last_fps_tick: 0.0, last_frame: 0.0,
+        panels,
+        running: false,
+        visible: false,
+        started: false,
+        following: false,
+        dirty: true,
+        blind_order: Vec::new(),
+        informed_order: Vec::new(),
+        last_fps_tick: 0.0,
+        last_frame: 0.0,
     }));
     // One zoom level shared by all panels (each keeps its own center).
     let zoom = Rc::new(Cell::new(1.0));
@@ -429,14 +510,26 @@ pub fn mount(root: Element) {
     };
 
     let toggle: HtmlElement = by_id("pf-toggle-run");
-    let play_label: HtmlElement = toggle.query_selector(".pf-play-label").unwrap().unwrap().unchecked_into();
-    let pause_label: HtmlElement = toggle.query_selector(".pf-pause-label").unwrap().unwrap().unchecked_into();
+    let play_label: HtmlElement = toggle
+        .query_selector(".pf-play-label")
+        .unwrap()
+        .unwrap()
+        .unchecked_into();
+    let pause_label: HtmlElement = toggle
+        .query_selector(".pf-pause-label")
+        .unwrap()
+        .unwrap()
+        .unchecked_into();
     let sync_toggle = {
         let st = st.clone();
         Rc::new(move || {
             let running = st.borrow().running;
-            let _ = play_label.style().set_property("display", if running { "none" } else { "" });
-            let _ = pause_label.style().set_property("display", if running { "" } else { "none" });
+            let _ = play_label
+                .style()
+                .set_property("display", if running { "none" } else { "" });
+            let _ = pause_label
+                .style()
+                .set_property("display", if running { "" } else { "none" });
         })
     };
 
@@ -474,16 +567,30 @@ pub fn mount(root: Element) {
     };
     {
         let regenerate = regenerate.clone();
-        on(&by_id::<Element>("pf-reset"), "click", move |_: web_sys::Event| regenerate());
+        on(
+            &by_id::<Element>("pf-reset"),
+            "click",
+            move |_: web_sys::Event| regenerate(),
+        );
     }
     {
         let (zoom, dirty) = (zoom.clone(), mark_dirty.clone());
-        on(&by_id::<Element>("pf-zoom-slider"), "input", move |e: web_sys::Event| {
-            let z: f64 = e.target().unwrap().unchecked_into::<HtmlInputElement>().value().parse().unwrap_or(1.0);
-            zoom.set(z);
-            by_id::<HtmlElement>("pf-zoom-label").set_text_content(Some(&format!("{z:.1}x")));
-            dirty();
-        });
+        on(
+            &by_id::<Element>("pf-zoom-slider"),
+            "input",
+            move |e: web_sys::Event| {
+                let z: f64 = e
+                    .target()
+                    .unwrap()
+                    .unchecked_into::<HtmlInputElement>()
+                    .value()
+                    .parse()
+                    .unwrap_or(1.0);
+                zoom.set(z);
+                by_id::<HtmlElement>("pf-zoom-label").set_text_content(Some(&format!("{z:.1}x")));
+                dirty();
+            },
+        );
     }
     {
         let (st, zoom) = (st.clone(), zoom.clone());
@@ -532,18 +639,32 @@ pub fn mount(root: Element) {
         let fps_window = now - s.last_fps_tick >= 1000.0;
         let running = s.running;
         let following = s.following;
-        let stepping = running && s.panels.iter().any(|p| p.run.as_ref().is_some_and(|r| !r.done));
+        let stepping = running
+            && s.panels
+                .iter()
+                .any(|p| p.run.as_ref().is_some_and(|r| !r.done));
         let dirty = s.dirty;
         let z = zoom.get();
-        let steps_per_frame = if following { FOLLOW_STEPS_PER_FRAME } else { STEPS_PER_FRAME };
+        let steps_per_frame = if following {
+            FOLLOW_STEPS_PER_FRAME
+        } else {
+            STEPS_PER_FRAME
+        };
         // Fraction of the remaining distance the camera covers this frame;
         // frame-rate independent, and a long gap (tab hidden) just snaps.
         let ease = 1.0 - (-(now - s.last_frame).max(0.0) / FOLLOW_EASE_MS).exp();
         s.last_frame = now;
 
-        let State { panels, blind_order, informed_order, .. } = &mut *s;
+        let State {
+            panels,
+            blind_order,
+            informed_order,
+            ..
+        } = &mut *s;
         for p in panels.iter_mut() {
-            let (Some(run), Some(renderer)) = (p.run.as_mut(), p.renderer.as_ref()) else { continue };
+            let (Some(run), Some(renderer)) = (p.run.as_mut(), p.renderer.as_ref()) else {
+                continue;
+            };
             let mut stepped = false;
             if running && !run.done {
                 for _ in 0..steps_per_frame {
@@ -552,7 +673,11 @@ pub fn mount(root: Element) {
                 stepped = true;
                 p.frame_count += steps_per_frame;
                 if run.done && run.completion_steps.is_some() {
-                    let order = if p.algo.informed() { &mut *informed_order } else { &mut *blind_order };
+                    let order = if p.algo.informed() {
+                        &mut *informed_order
+                    } else {
+                        &mut *blind_order
+                    };
                     if !order.contains(&p.algo) {
                         order.push(p.algo);
                     }
@@ -565,7 +690,10 @@ pub fn mount(root: Element) {
                 }
             }
 
-            let (cw, ch) = (p.canvas.client_width().max(1), p.canvas.client_height().max(1));
+            let (cw, ch) = (
+                p.canvas.client_width().max(1),
+                p.canvas.client_height().max(1),
+            );
             let resized = p.canvas.width() != cw as u32 || p.canvas.height() != ch as u32;
             if resized {
                 p.canvas.set_width(cw as u32);
@@ -580,16 +708,28 @@ pub fn mount(root: Element) {
                 p.frame_count = 0;
             }
 
-            let order = if p.algo.informed() { &*informed_order } else { &*blind_order };
-            let rank = order.iter().position(|a| *a == p.algo).map(|i| format!(r#"<span class="pf-rank">{}</span>"#, rank_label(i)));
+            let order = if p.algo.informed() {
+                &*informed_order
+            } else {
+                &*blind_order
+            };
+            let rank = order
+                .iter()
+                .position(|a| *a == p.algo)
+                .map(|i| format!(r#"<span class="pf-rank">{}</span>"#, rank_label(i)));
             let steps = match run.completion_steps {
                 Some(n) => format!("{n} steps"),
                 None if running && p.fps > 0 => format!("{} steps &middot; {}/s", run.steps, p.fps),
                 None if run.steps > 0 => format!("{} steps", run.steps),
                 None => String::new(),
             };
-            let sep = if rank.is_some() && !steps.is_empty() { " &middot; " } else { "" };
-            p.meta.set_inner_html(&format!("{}{sep}{steps}", rank.unwrap_or_default()));
+            let sep = if rank.is_some() && !steps.is_empty() {
+                " &middot; "
+            } else {
+                ""
+            };
+            p.meta
+                .set_inner_html(&format!("{}{sep}{steps}", rank.unwrap_or_default()));
         }
 
         if fps_window {

@@ -75,8 +75,12 @@ pub fn client_ip(headers: &HeaderMap) -> String {
 
 fn is_private_ip(ip: &str) -> bool {
     match ip.parse::<IpAddr>() {
-        Ok(IpAddr::V4(ip)) => ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified(),
-        Ok(IpAddr::V6(ip)) => ip.is_loopback() || ip.is_unspecified() || (ip.segments()[0] & 0xfe00) == 0xfc00,
+        Ok(IpAddr::V4(ip)) => {
+            ip.is_loopback() || ip.is_private() || ip.is_link_local() || ip.is_unspecified()
+        }
+        Ok(IpAddr::V6(ip)) => {
+            ip.is_loopback() || ip.is_unspecified() || (ip.segments()[0] & 0xfe00) == 0xfc00
+        }
         Err(_) => true,
     }
 }
@@ -137,7 +141,10 @@ impl Blocklist {
         let bl = Self {
             pool,
             cfg: Arc::new(Config::from_env()),
-            http: reqwest::Client::builder().timeout(Duration::from_secs(300)).build().unwrap_or_default(),
+            http: reqwest::Client::builder()
+                .timeout(Duration::from_secs(300))
+                .build()
+                .unwrap_or_default(),
             active: Arc::new(RwLock::new(HashMap::new())),
         };
         tokio::spawn(refresh_blocks(bl.clone()));
@@ -147,12 +154,26 @@ impl Blocklist {
 
     fn blocked(&self, ip: &str) -> Option<Block> {
         let active = self.active.read().unwrap();
-        active.get(ip).filter(|b| b.expires_at > Utc::now()).cloned()
+        active
+            .get(ip)
+            .filter(|b| b.expires_at > Utc::now())
+            .cloned()
     }
 
     async fn ntfy(&self, title: &str, body: &str, priority: u8, tags: &str) {
-        let Some(url) = &self.cfg.ntfy_url else { return };
-        let title: String = title.chars().map(|c| if c.is_ascii() && !c.is_ascii_control() { c } else { '?' }).collect();
+        let Some(url) = &self.cfg.ntfy_url else {
+            return;
+        };
+        let title: String = title
+            .chars()
+            .map(|c| {
+                if c.is_ascii() && !c.is_ascii_control() {
+                    c
+                } else {
+                    '?'
+                }
+            })
+            .collect();
         let mut req = self
             .http
             .post(url)
@@ -161,13 +182,14 @@ impl Blocklist {
             .header("Tags", tags)
             .body(body.chars().take(3800).collect::<String>());
         if let Some(admin) = &self.cfg.admin_url {
-            req = req.header("Click", admin).header("Actions", format!("view, Open admin, {admin}"));
+            req = req
+                .header("Click", admin)
+                .header("Actions", format!("view, Open admin, {admin}"));
         }
         if let Err(e) = req.send().await.and_then(|r| r.error_for_status()) {
             eprintln!("visitor review: ntfy failed: {e}");
         }
     }
-
 }
 
 async fn refresh_blocks(bl: Blocklist) {
@@ -182,7 +204,13 @@ async fn refresh_blocks(bl: Blocklist) {
                 let fresh = rows
                     .iter()
                     .filter_map(|r| {
-                        Some((r.try_get("ip").ok()?, Block { kind: r.try_get("kind").ok()?, expires_at: r.try_get("expires_at").ok()? }))
+                        Some((
+                            r.try_get("ip").ok()?,
+                            Block {
+                                kind: r.try_get("kind").ok()?,
+                                expires_at: r.try_get("expires_at").ok()?,
+                            },
+                        ))
                     })
                     .collect();
                 *bl.active.write().unwrap() = fresh;
@@ -286,7 +314,12 @@ struct Verdict {
 /// An IP that's already blocked is left alone: without a verdict it stays a
 /// review candidate, so it would be re-blocked (and re-notified) every run
 /// for as long as the model is down.
-fn should_block(session: &Session, verdict: Option<&Verdict>, already_blocked: bool, lifted_recently: bool) -> bool {
+fn should_block(
+    session: &Session,
+    verdict: Option<&Verdict>,
+    already_blocked: bool,
+    lifted_recently: bool,
+) -> bool {
     if already_blocked {
         return false;
     }
@@ -377,7 +410,11 @@ async fn prune(pool: &PgPool) {
             eprintln!("visitor review retention failed: {e}");
         }
     }
-    if let Err(e) = sqlx::query("DELETE FROM visitor_review_claims WHERE bucket < NOW() - INTERVAL '2 days'").execute(pool).await {
+    if let Err(e) =
+        sqlx::query("DELETE FROM visitor_review_claims WHERE bucket < NOW() - INTERVAL '2 days'")
+            .execute(pool)
+            .await
+    {
         eprintln!("visitor review retention failed: {e}");
     }
 }
@@ -396,7 +433,10 @@ async fn candidates(bl: &Blocklist) -> anyhow::Result<Vec<String>> {
     .bind(MAX_IPS_PER_RUN)
     .fetch_all(&bl.pool)
     .await?;
-    Ok(ips.into_iter().filter(|ip| !bl.cfg.never_block(ip)).collect())
+    Ok(ips
+        .into_iter()
+        .filter(|ip| !bl.cfg.never_block(ip))
+        .collect())
 }
 
 async fn load_session(pool: &PgPool, ip: &str) -> anyhow::Result<Session> {
@@ -424,7 +464,13 @@ async fn load_session(pool: &PgPool, ip: &str) -> anyhow::Result<Session> {
     .iter()
     // try_get, not get: a decode error must fail the review (and count
     // toward the failure alert), not panic and silently kill the loop.
-    .map(|r| Ok((r.try_get::<String, _>("path")?, r.try_get::<i16, _>("status")?, r.try_get::<i64, _>("n")?)))
+    .map(|r| {
+        Ok((
+            r.try_get::<String, _>("path")?,
+            r.try_get::<i16, _>("status")?,
+            r.try_get::<i64, _>("n")?,
+        ))
+    })
     .collect::<Result<_, sqlx::Error>>()?;
     let geo = sqlx::query("SELECT isp, country_code, hosting FROM ip_geo WHERE ip = $1")
         .bind(ip)
@@ -438,8 +484,12 @@ async fn load_session(pool: &PgPool, ip: &str) -> anyhow::Result<Session> {
         probe_hits: row.try_get("probe_hits")?,
         first_seen: row.try_get("first_seen")?,
         last_seen: row.try_get("last_seen")?,
-        user_agents: row.try_get::<Option<Vec<String>>, _>("user_agents")?.unwrap_or_default(),
-        referers: row.try_get::<Option<Vec<String>>, _>("referers")?.unwrap_or_default(),
+        user_agents: row
+            .try_get::<Option<Vec<String>>, _>("user_agents")?
+            .unwrap_or_default(),
+        referers: row
+            .try_get::<Option<Vec<String>>, _>("referers")?
+            .unwrap_or_default(),
         top_paths,
         isp: geo.as_ref().and_then(|g| g.try_get("isp").ok()),
         country: geo.as_ref().and_then(|g| g.try_get("country_code").ok()),
@@ -503,7 +553,12 @@ async fn ask_model(bl: &Blocklist, batch: &[Session]) -> anyhow::Result<HashMap<
                 Verdict {
                     kind: Kind::parse(v["verdict"].as_str()?)?,
                     confidence: (v["confidence"].as_f64().unwrap_or(0.0) as f32).clamp(0.0, 1.0),
-                    reason: v["reason"].as_str().unwrap_or_default().chars().take(300).collect(),
+                    reason: v["reason"]
+                        .as_str()
+                        .unwrap_or_default()
+                        .chars()
+                        .take(300)
+                        .collect(),
                 },
             ))
         })
@@ -551,7 +606,10 @@ async fn review(bl: &Blocklist) -> anyhow::Result<usize> {
             .fetch_one(&bl.pool)
             .await?;
             if should_block(s, verdict, already_blocked, lifted_recently) {
-                let kind = verdict.map(|v| v.kind).filter(|k| *k == Kind::Abusive).unwrap_or(Kind::Scanner);
+                let kind = verdict
+                    .map(|v| v.kind)
+                    .filter(|k| *k == Kind::Abusive)
+                    .unwrap_or(Kind::Scanner);
                 let reason = verdict
                     .map(|v| v.reason.clone())
                     .unwrap_or_else(|| format!("{} probe requests in a week", s.probe_hits));
@@ -559,14 +617,19 @@ async fn review(bl: &Blocklist) -> anyhow::Result<usize> {
                     block(bl, &s.ip, kind, &reason).await?;
                 }
                 blocked.push((s.clone(), reason));
-            } else if let Some(v) = verdict.filter(|v| v.kind == Kind::Abusive && v.confidence >= MIN_BLOCK_CONFIDENCE) {
+            } else if let Some(v) =
+                verdict.filter(|v| v.kind == Kind::Abusive && v.confidence >= MIN_BLOCK_CONFIDENCE)
+            {
                 flagged.push((s.clone(), v.reason.clone()));
             }
         }
     }
     notify_review(bl, &blocked, &flagged).await;
     match model_error {
-        Some(e) => Err(e.context(format!("model unavailable; {reviewed} of {} IPs reviewed", sessions.len()))),
+        Some(e) => Err(e.context(format!(
+            "model unavailable; {reviewed} of {} IPs reviewed",
+            sessions.len()
+        ))),
         None => Ok(reviewed),
     }
 }
@@ -613,16 +676,33 @@ async fn block(bl: &Blocklist, ip: &str, kind: Kind, reason: &str) -> anyhow::Re
     .bind(REPEAT_BLOCK_DAYS)
     .fetch_one(&bl.pool)
     .await?;
-    bl.active.write().unwrap().insert(ip.to_string(), Block { kind: kind.as_str().to_string(), expires_at });
+    bl.active.write().unwrap().insert(
+        ip.to_string(),
+        Block {
+            kind: kind.as_str().to_string(),
+            expires_at,
+        },
+    );
     Ok(())
 }
 
 fn describe(s: &Session) -> String {
-    let net = [s.isp.as_deref(), s.country.as_deref()].into_iter().flatten().collect::<Vec<_>>().join(", ");
-    format!("{} ({net}; {} reqs, {} probes)", s.ip, s.requests, s.probe_hits)
+    let net = [s.isp.as_deref(), s.country.as_deref()]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        "{} ({net}; {} reqs, {} probes)",
+        s.ip, s.requests, s.probe_hits
+    )
 }
 
-async fn notify_review(bl: &Blocklist, blocked: &[(Session, String)], flagged: &[(Session, String)]) {
+async fn notify_review(
+    bl: &Blocklist,
+    blocked: &[(Session, String)],
+    flagged: &[(Session, String)],
+) {
     if blocked.is_empty() && flagged.is_empty() {
         return;
     }
@@ -636,7 +716,11 @@ async fn notify_review(bl: &Blocklist, blocked: &[(Session, String)], flagged: &
             body.push_str(&format!("{}\n  {reason}\n", describe(s)));
         }
     }
-    let verb = if bl.cfg.enforce { "Blocked" } else { "Would block" };
+    let verb = if bl.cfg.enforce {
+        "Blocked"
+    } else {
+        "Would block"
+    };
     let title = if blocked.is_empty() {
         format!("jaydanhoward: {} IPs flagged abusive", flagged.len())
     } else {
@@ -662,7 +746,11 @@ pub async fn block_middleware(State(bl): State<Blocklist>, req: Request, next: N
         return appeal(&bl, &ip, &block, req).await;
     }
     let appealed = last_appeal(&bl.pool, &ip).await;
-    (StatusCode::FORBIDDEN, Html(blocked_page(&ip, &block, appealed))).into_response()
+    (
+        StatusCode::FORBIDDEN,
+        Html(blocked_page(&ip, &block, appealed)),
+    )
+        .into_response()
 }
 
 async fn last_appeal(pool: &PgPool, ip: &str) -> Option<DateTime<Utc>> {
@@ -685,7 +773,13 @@ struct AppealForm {
 }
 
 async fn appeal(bl: &Blocklist, ip: &str, block: &Block, req: Request) -> Response {
-    let forbidden = |appealed| (StatusCode::FORBIDDEN, Html(blocked_page(ip, block, appealed))).into_response();
+    let forbidden = |appealed| {
+        (
+            StatusCode::FORBIDDEN,
+            Html(blocked_page(ip, block, appealed)),
+        )
+            .into_response()
+    };
     if let Some(at) = last_appeal(&bl.pool, ip).await {
         return forbidden(Some(at));
     }
@@ -693,23 +787,41 @@ async fn appeal(bl: &Blocklist, ip: &str, block: &Block, req: Request) -> Respon
     let Ok(bytes) = axum::body::to_bytes(body, MAX_APPEAL_BYTES).await else {
         return (StatusCode::PAYLOAD_TOO_LARGE, "Appeal too long.").into_response();
     };
-    let Ok(Form(form)) = Form::<AppealForm>::from_request(Request::from_parts(parts, Body::from(bytes)), &()).await else {
+    let Ok(Form(form)) =
+        Form::<AppealForm>::from_request(Request::from_parts(parts, Body::from(bytes)), &()).await
+    else {
         return (StatusCode::BAD_REQUEST, "Couldn't read the appeal.").into_response();
     };
-    let message: String = form.message.trim().chars().take(MAX_APPEAL_MESSAGE).collect();
-    let contact: String = form.contact.trim().chars().take(MAX_APPEAL_CONTACT).collect();
+    let message: String = form
+        .message
+        .trim()
+        .chars()
+        .take(MAX_APPEAL_MESSAGE)
+        .collect();
+    let contact: String = form
+        .contact
+        .trim()
+        .chars()
+        .take(MAX_APPEAL_CONTACT)
+        .collect();
     if message.is_empty() {
         return forbidden(None);
     }
-    let saved = sqlx::query("INSERT INTO ip_appeals (ip, message, contact) VALUES ($1, $2, NULLIF($3, ''))")
-        .bind(ip)
-        .bind(&message)
-        .bind(&contact)
-        .execute(&bl.pool)
-        .await;
+    let saved = sqlx::query(
+        "INSERT INTO ip_appeals (ip, message, contact) VALUES ($1, $2, NULLIF($3, ''))",
+    )
+    .bind(ip)
+    .bind(&message)
+    .bind(&contact)
+    .execute(&bl.pool)
+    .await;
     if let Err(e) = saved {
         eprintln!("visitor review: saving appeal failed: {e}");
-        return (StatusCode::INTERNAL_SERVER_ERROR, "Couldn't save the appeal, please try again later.").into_response();
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Couldn't save the appeal, please try again later.",
+        )
+            .into_response();
     }
     let reason: Option<String> = sqlx::query_scalar("SELECT reason FROM ip_blocks WHERE ip = $1")
         .bind(ip)
@@ -723,12 +835,17 @@ async fn appeal(bl: &Blocklist, ip: &str, block: &Block, req: Request) -> Respon
         if contact.is_empty() { "none" } else { &contact },
         reason.as_deref().unwrap_or("?"),
     );
-    bl.ntfy("jaydanhoward: block appeal", &body, 4, "envelope").await;
+    bl.ntfy("jaydanhoward: block appeal", &body, 4, "envelope")
+        .await;
     forbidden(Some(Utc::now()))
 }
 
 fn html_escape(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\'', "&#39;")
+    s.replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;")
+        .replace('\'', "&#39;")
 }
 
 fn blocked_page(ip: &str, block: &Block, appealed: Option<DateTime<Utc>>) -> String {
@@ -808,7 +925,11 @@ struct UnblockForm {
     ip: String,
 }
 
-async fn admin_unblock(State(bl): State<Blocklist>, headers: HeaderMap, Form(f): Form<UnblockForm>) -> Response {
+async fn admin_unblock(
+    State(bl): State<Blocklist>,
+    headers: HeaderMap,
+    Form(f): Form<UnblockForm>,
+) -> Response {
     if cross_site(&headers) {
         return StatusCode::FORBIDDEN.into_response();
     }
@@ -842,7 +963,11 @@ struct DenyForm {
     id: i64,
 }
 
-async fn admin_deny(State(bl): State<Blocklist>, headers: HeaderMap, Form(f): Form<DenyForm>) -> Response {
+async fn admin_deny(
+    State(bl): State<Blocklist>,
+    headers: HeaderMap,
+    Form(f): Form<DenyForm>,
+) -> Response {
     if cross_site(&headers) {
         return StatusCode::FORBIDDEN.into_response();
     }
@@ -876,7 +1001,11 @@ fn unblock_button(ip: &str, label: &str) -> String {
 async fn admin_page(State(bl): State<Blocklist>) -> Response {
     match render_admin(&bl).await {
         Ok(page) => Html(page).into_response(),
-        Err(e) => (StatusCode::INTERNAL_SERVER_ERROR, format!("admin page failed: {e}")).into_response(),
+        Err(e) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            format!("admin page failed: {e}"),
+        )
+            .into_response(),
     }
 }
 
@@ -892,8 +1021,15 @@ async fn render_admin(bl: &Blocklist) -> anyhow::Result<String> {
         "Model {} · last successful review {}{}{}",
         e(&bl.cfg.model),
         last_success.map(ago).unwrap_or_else(|| "never".into()),
-        if failures > 0 { format!(" · <span class=\"bad\">{failures} failed since</span>") } else { String::new() },
-        last_error.filter(|_| failures > 0).map(|m| format!("<br><small>{}</small>", e(&m))).unwrap_or_default(),
+        if failures > 0 {
+            format!(" · <span class=\"bad\">{failures} failed since</span>")
+        } else {
+            String::new()
+        },
+        last_error
+            .filter(|_| failures > 0)
+            .map(|m| format!("<br><small>{}</small>", e(&m)))
+            .unwrap_or_default(),
     );
 
     let mut appeals = String::new();
@@ -967,7 +1103,9 @@ async fn render_admin(bl: &Blocklist) -> anyhow::Result<String> {
         ));
     }
 
-    let none = |cols: u8, what: &str| format!("<tr><td colspan=\"{cols}\"><small>{what}</small></td></tr>");
+    let none = |cols: u8, what: &str| {
+        format!("<tr><td colspan=\"{cols}\"><small>{what}</small></td></tr>")
+    };
     Ok(format!(
         "<!doctype html>
 <html lang=\"en\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">
@@ -1021,46 +1159,108 @@ mod tests {
     }
 
     fn verdict(kind: Kind, confidence: f32) -> Verdict {
-        Verdict { kind, confidence, reason: String::new() }
+        Verdict {
+            kind,
+            confidence,
+            reason: String::new(),
+        }
     }
 
     #[test]
     fn blocks_need_probe_evidence() {
         // A confident "scanner" verdict alone isn't enough...
-        assert!(!should_block(&session(0), Some(&verdict(Kind::Scanner, 1.0)), false, false));
-        assert!(!should_block(&session(MIN_PROBE_HITS - 1), Some(&verdict(Kind::Abusive, 1.0)), false, false));
+        assert!(!should_block(
+            &session(0),
+            Some(&verdict(Kind::Scanner, 1.0)),
+            false,
+            false
+        ));
+        assert!(!should_block(
+            &session(MIN_PROBE_HITS - 1),
+            Some(&verdict(Kind::Abusive, 1.0)),
+            false,
+            false
+        ));
         // ...it takes probes too, and enough confidence.
-        assert!(should_block(&session(MIN_PROBE_HITS), Some(&verdict(Kind::Scanner, 0.9)), false, false));
-        assert!(!should_block(&session(MIN_PROBE_HITS), Some(&verdict(Kind::Scanner, 0.5)), false, false));
+        assert!(should_block(
+            &session(MIN_PROBE_HITS),
+            Some(&verdict(Kind::Scanner, 0.9)),
+            false,
+            false
+        ));
+        assert!(!should_block(
+            &session(MIN_PROBE_HITS),
+            Some(&verdict(Kind::Scanner, 0.5)),
+            false,
+            false
+        ));
         // Humans and crawlers aren't blocked for a few 404s.
-        assert!(!should_block(&session(20), Some(&verdict(Kind::Human, 1.0)), false, false));
-        assert!(!should_block(&session(20), Some(&verdict(Kind::Crawler, 1.0)), false, false));
+        assert!(!should_block(
+            &session(20),
+            Some(&verdict(Kind::Human, 1.0)),
+            false,
+            false
+        ));
+        assert!(!should_block(
+            &session(20),
+            Some(&verdict(Kind::Crawler, 1.0)),
+            false,
+            false
+        ));
     }
 
     #[test]
     fn hard_evidence_blocks_regardless() {
         assert!(should_block(&session(HARD_PROBE_HITS), None, false, false));
-        assert!(should_block(&session(HARD_PROBE_HITS), Some(&verdict(Kind::Human, 1.0)), false, true));
-        assert!(!should_block(&session(HARD_PROBE_HITS - 1), None, false, false));
+        assert!(should_block(
+            &session(HARD_PROBE_HITS),
+            Some(&verdict(Kind::Human, 1.0)),
+            false,
+            true
+        ));
+        assert!(!should_block(
+            &session(HARD_PROBE_HITS - 1),
+            None,
+            false,
+            false
+        ));
     }
 
     #[test]
     fn active_blocks_are_not_repeated() {
         // Model down (no verdict): the IP comes up again every run.
         assert!(!should_block(&session(HARD_PROBE_HITS), None, true, false));
-        assert!(!should_block(&session(HARD_PROBE_HITS), Some(&verdict(Kind::Scanner, 1.0)), true, false));
+        assert!(!should_block(
+            &session(HARD_PROBE_HITS),
+            Some(&verdict(Kind::Scanner, 1.0)),
+            true,
+            false
+        ));
     }
 
     #[test]
     fn lifted_blocks_stay_lifted_short_of_hard_evidence() {
-        assert!(!should_block(&session(20), Some(&verdict(Kind::Scanner, 1.0)), false, true));
+        assert!(!should_block(
+            &session(20),
+            Some(&verdict(Kind::Scanner, 1.0)),
+            false,
+            true
+        ));
     }
 
     #[test]
     fn private_and_ignored_ips_are_never_blocked() {
         let mut cfg = Config::from_env();
         cfg.ignore_ips = ["198.51.100.1".to_string()].into_iter().collect();
-        for ip in ["10.0.0.1", "192.168.2.10", "127.0.0.1", "::1", "fd00::1", "garbage", "198.51.100.1"] {
+        for ip in [
+            "10.0.0.1",
+            "192.168.2.10",
+            "127.0.0.1",
+            "::1",
+            "fd00::1",
+            "garbage",
+            "198.51.100.1",
+        ] {
             assert!(cfg.never_block(ip), "{ip}");
         }
         assert!(!cfg.never_block("203.0.113.7"));
@@ -1078,7 +1278,10 @@ mod tests {
 
     #[test]
     fn blocked_page_escapes_ip_and_offers_appeal_once() {
-        let block = Block { kind: "scanner".into(), expires_at: Utc::now() };
+        let block = Block {
+            kind: "scanner".into(),
+            expires_at: Utc::now(),
+        };
         let page = blocked_page("<script>x</script>", &block, None);
         assert!(!page.contains("<script>x"));
         assert!(page.contains("&lt;script&gt;"));

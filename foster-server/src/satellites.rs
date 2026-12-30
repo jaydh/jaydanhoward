@@ -55,7 +55,10 @@ impl RealSat {
     fn from_tle(line1: &str, line2: &str) -> Option<Self> {
         let elements = Elements::from_tle(None, line1.as_bytes(), line2.as_bytes()).ok()?;
         let constants = Constants::from_elements(&elements).ok()?;
-        let norad_id = line1.get(2..7).and_then(|s| s.trim().parse().ok()).unwrap_or(0);
+        let norad_id = line1
+            .get(2..7)
+            .and_then(|s| s.trim().parse().ok())
+            .unwrap_or(0);
         Some(Self {
             norad_id,
             constants,
@@ -71,7 +74,10 @@ impl RealSat {
         let minutes_j2000 = (time_ms - J2000_UNIX_MS) / 60_000.0;
         let epoch_minutes = self.epoch_j2000_years * 365.25 * 24.0 * 60.0;
         let tsince = minutes_j2000 - epoch_minutes;
-        let prediction = self.constants.propagate(sgp4::MinutesSinceEpoch(tsince)).ok()?;
+        let prediction = self
+            .constants
+            .propagate(sgp4::MinutesSinceEpoch(tsince))
+            .ok()?;
         let scale = 1.0 / EARTH_RADIUS_KM;
         let p = prediction.position;
         let distance_from_center = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
@@ -108,7 +114,11 @@ fn fetch_active_group_blocking() -> Vec<(String, String)> {
     body.lines()
         .collect::<Vec<_>>()
         .chunks(3)
-        .filter(|c| c.len() == 3 && c[1].trim_start().starts_with("1 ") && c[2].trim_start().starts_with("2 "))
+        .filter(|c| {
+            c.len() == 3
+                && c[1].trim_start().starts_with("1 ")
+                && c[2].trim_start().starts_with("2 ")
+        })
         .map(|c| (c[1].to_string(), c[2].to_string()))
         .collect()
 }
@@ -139,9 +149,15 @@ fn build_cache_from_tles(tles: Vec<(String, String)>, fetched_at: DateTime<Utc>)
         .unwrap_or_default()
         .as_millis() as f64;
     let start_time = now_ms - 24.0 * 60.0 * 60.0 * 1000.0;
-    let time_points: Vec<f64> = (0..STEPS).map(|i| start_time + i as f64 * STEP_MS).collect();
+    let time_points: Vec<f64> = (0..STEPS)
+        .map(|i| start_time + i as f64 * STEP_MS)
+        .collect();
 
-    Cache { fetched_at, sats, time_points }
+    Cache {
+        fetched_at,
+        sats,
+        time_points,
+    }
 }
 
 /// Try to atomically claim the right to do the live CelesTrak refetch for
@@ -159,20 +175,27 @@ async fn try_claim_tle_refresh(pool: &PgPool) -> bool {
     matches!(result, Ok(r) if r.rows_affected() == 1)
 }
 
-async fn load_tle_cache(pool: &PgPool, group: &str) -> Option<(Vec<(String, String)>, DateTime<Utc>)> {
-    let row: (Value, DateTime<Utc>) = sqlx::query_as(
-        "SELECT satellites, fetched_at FROM tle_cache WHERE group_name = $1",
-    )
-    .bind(group)
-    .fetch_optional(pool)
-    .await
-    .ok()
-    .flatten()?;
+async fn load_tle_cache(
+    pool: &PgPool,
+    group: &str,
+) -> Option<(Vec<(String, String)>, DateTime<Utc>)> {
+    let row: (Value, DateTime<Utc>) =
+        sqlx::query_as("SELECT satellites, fetched_at FROM tle_cache WHERE group_name = $1")
+            .bind(group)
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten()?;
     let tles: Vec<(String, String)> = serde_json::from_value(row.0).ok()?;
     Some((tles, row.1))
 }
 
-async fn save_tle_cache(pool: &PgPool, group: &str, tles: &[(String, String)], fetched_at: DateTime<Utc>) {
+async fn save_tle_cache(
+    pool: &PgPool,
+    group: &str,
+    tles: &[(String, String)],
+    fetched_at: DateTime<Utc>,
+) {
     let json = serde_json::to_value(tles).unwrap_or(Value::Null);
     let _ = sqlx::query(
         "INSERT INTO tle_cache (group_name, satellites, fetched_at) VALUES ($1, $2, $3)
@@ -190,12 +213,16 @@ async fn save_tle_cache(pool: &PgPool, group: &str, tles: &[(String, String)], f
 /// process restart can skip the ~44s CelesTrak round trip entirely by
 /// reading this back via `load_tle_cache` instead.
 async fn refresh_and_cache(pool: &Option<PgPool>) -> Cache {
-    let tles = tokio::task::spawn_blocking(fetch_active_group_blocking).await.unwrap();
+    let tles = tokio::task::spawn_blocking(fetch_active_group_blocking)
+        .await
+        .unwrap();
     let fetched_at = Utc::now();
     if let Some(pool) = pool {
         save_tle_cache(pool, TLE_CACHE_GROUP, &tles, fetched_at).await;
     }
-    tokio::task::spawn_blocking(move || build_cache_from_tles(tles, fetched_at)).await.unwrap()
+    tokio::task::spawn_blocking(move || build_cache_from_tles(tles, fetched_at))
+        .await
+        .unwrap()
 }
 
 pub struct SatellitesRuntime {
@@ -244,7 +271,9 @@ pub fn spawn_background_loop(runtime: Arc<SatellitesRuntime>, pool: Option<PgPoo
         let mut cache = match &pool {
             Some(p) => match load_tle_cache(p, TLE_CACHE_GROUP).await {
                 Some((tles, fetched_at)) => {
-                    tokio::task::spawn_blocking(move || build_cache_from_tles(tles, fetched_at)).await.unwrap()
+                    tokio::task::spawn_blocking(move || build_cache_from_tles(tles, fetched_at))
+                        .await
+                        .unwrap()
                 }
                 None => refresh_and_cache(&pool).await,
             },
@@ -256,7 +285,12 @@ pub fn spawn_background_loop(runtime: Arc<SatellitesRuntime>, pool: Option<PgPoo
         loop {
             ticker.tick().await;
 
-            if Utc::now().signed_duration_since(cache.fetched_at).to_std().unwrap_or(TLE_TTL) > TLE_TTL {
+            if Utc::now()
+                .signed_duration_since(cache.fetched_at)
+                .to_std()
+                .unwrap_or(TLE_TTL)
+                > TLE_TTL
+            {
                 // 3 replicas share this one Postgres-backed cache with no
                 // coordination otherwise — without this claim, all 3 would
                 // independently notice the same staleness and each pay the
@@ -275,9 +309,11 @@ pub fn spawn_background_loop(runtime: Arc<SatellitesRuntime>, pool: Option<PgPoo
                     } else {
                         tokio::time::sleep(Duration::from_secs(5)).await;
                         if let Some((tles, fetched_at)) = load_tle_cache(p, TLE_CACHE_GROUP).await {
-                            cache = tokio::task::spawn_blocking(move || build_cache_from_tles(tles, fetched_at))
-                                .await
-                                .unwrap();
+                            cache = tokio::task::spawn_blocking(move || {
+                                build_cache_from_tles(tles, fetched_at)
+                            })
+                            .await
+                            .unwrap();
                             index = 0;
                         }
                     }
@@ -295,7 +331,9 @@ pub fn spawn_background_loop(runtime: Arc<SatellitesRuntime>, pool: Option<PgPoo
             let time_ms = cache.time_points.get(index).copied().unwrap_or(0.0);
             let sats = &cache.sats;
             let positions: Vec<Value> = tokio::task::block_in_place(|| {
-                sats.par_iter().filter_map(|s| s.position_at(time_ms)).collect()
+                sats.par_iter()
+                    .filter_map(|s| s.position_at(time_ms))
+                    .collect()
             });
 
             let snap = json!({
