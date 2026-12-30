@@ -30,6 +30,9 @@ check() { if "${@:2}"; then echo "ok: $1"; else echo "FAIL: $1"; fail=1; fi; }
 mkdir -p "$TMP/bin" "$TMP/home" "$TMP/repo" "$TMP/out" "$TMP/run/_temp" "$TMP/cargo/bin" "$TMP/rustup"
 # The script's repository: these scripts, on main.
 cp -r "$ROOT/scripts" "$ROOT/.gitignore" "$TMP/repo/"
+# checks() cds into both cargo workspaces; git keeps no empty directory.
+mkdir -p "$TMP/repo/foster-server" "$TMP/repo/widgets"
+touch "$TMP/repo/foster-server/.keep" "$TMP/repo/widgets/.keep"
 export GIT_CONFIG_NOSYSTEM=1
 (
   export HOME="$TMP/out"
