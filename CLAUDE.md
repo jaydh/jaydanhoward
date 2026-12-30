@@ -66,12 +66,10 @@ output differs per build, and amd64/arm64 replicas serving different JS/WASM
 pairs breaks hydration. CI builds it once (integration-test job) and passes
 the same files to both image jobs as the `wasm-bundle` artifact.
 
-CI (`.github/workflows/general.yml`) builds and pushes this image (amd64 only) to
-Harbor via kaniko on every push to `main`, then creates a multi-arch manifest.
-Kaniko (the runners have no Docker daemon or privileged mode) builds natively only
-— the arm64 image builds on an arm64 runner — and ignores `FROM --platform`. Its
-layer cache lives in Harbor (`--cache-repo`); the Dockerfile uses cargo-chef so
-the dependency layer survives source changes.
+CI (`.github/workflows/ci.yml`, workflow name "CI") builds and pushes this image
+(amd64 only) to Harbor on every push to `main`, with buildx's remote driver on the
+homelab's rootless BuildKit (the runners have no Docker daemon). The Dockerfile uses
+cargo-chef so the dependency layer survives source changes.
 
 ## Architecture
 
@@ -120,7 +118,7 @@ startup via `sqlx::migrate!()`.
 
 ## Deployment
 
-Deployed on self-hosted k8s (homelab repo at `/Users/jayhoward/repos/homelab`) via
+Deployed on self-hosted k8s (homelab repo, jaydh/homelab) via
 Flux CD. Postgres via CNPG in the `service` namespace
 (`jaydanhoward-postgres-rw:5432/jaydanhoward`). Image pulled from Harbor
 (`harbor.home.local`), tag tracked via Flux image automation.
@@ -135,3 +133,91 @@ Flux CD. Postgres via CNPG in the `service` namespace
   sets `RUSTUP_TOOLCHAIN=stable` as an env var everywhere, since some steps run outside
   `foster-server/`'s directory and rustup would otherwise walk up to nothing (no stray
   toolchain file at repo root anymore, but this is left in place defensively).
+
+## Rules
+
+- Read `docs/GOALS.md`. Every change serves one of its goals (performance, visual
+  fidelity, more Rust) and says in the PR how the result was measured. No speculative
+  features, sections or pages.
+- Before committing, all of these must pass (`checks` in `scripts/lib.sh`):
+  `python3 scripts/lint-workflows.py`, then in `foster-server/`:
+  `cargo fmt --check && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked`,
+  then in `widgets/`:
+  `cargo fmt --all --check && cargo clippy --workspace --all-targets --target wasm32-unknown-unknown --locked -- -D warnings`.
+  CI also runs the Playwright suite against a real server; add or update a Playwright
+  test (`tests/`) for any visible behavior you change.
+- No new JavaScript or TypeScript outside `tests/` and `playwright.config.ts`.
+- No `unsafe`. No `unwrap()`/`expect()` outside tests, except on truly impossible states
+  (comment why).
+- Keep dependencies minimal, especially in `widgets/` (they ship to every visitor). A new
+  crate needs a one-line justification in the PR body, and widget changes state the
+  before/after `.wasm` size.
+- Don't change the Foster framework (jaydh/foster) or bump its rev: file the need as a
+  `human: yes` follow-up.
+- Merges deploy to production. Never weaken the ingest port's auth (`ingest.rs`), and
+  never make abuse blocking (`visitor_review.rs`) easier to trigger.
+- Workflows run only on the homelab runners (`arc-runner-set-k8s`). Never use
+  GitHub-hosted runners (`ubuntu-latest` and the like): they are billed. Every job needs
+  a `container:` (the runners reject jobs without one); `scripts/lint-workflows.py`
+  enforces this.
+- Paths in `.github/protected-paths` (CI, image build, dependencies, migrations, auth,
+  abuse blocking, request middleware, agent tooling) get a strict review and are called
+  out in the daily digest. Keep those changes small and well described.
+- PRs changing paths in `.github/human-review-paths` (migrations, ingest auth and the
+  merge gate itself) wait for the human: they merge only after CI, review and the human's
+  `human:approved` label. Never add or ask a script to add that label, and never weaken
+  the gate in `scripts/product.sh`. Keep such PRs small and don't mix them with unrelated
+  work.
+- At most 50 workable `agent:ready` issues are queued; further follow-ups are filed as
+  `agent:backlog` and promoted as the queue drains. That is expected, not a failure.
+- In automated runs, run commands (cargo, tests) in the foreground and read their output
+  directly. Never start them in the background and poll or sleep-wait for output.
+
+## Autonomous workflow
+
+The loop scripts (`scripts/`, `.github/workflows/{agent,product,ops}.yml`) are ported
+from jaydh/circle; `#N` references in their comments are circle issues. The repo is
+public, so the loops act only on issues and comments by the owner's account (which the
+loops also use): anyone else's never reach a model or count as work.
+
+An ops loop (`scripts/ops.sh`, every 2 hours) reviews the last 6 hours of Actions and
+agent activity and files `ops` issues for problems with the pipeline itself; builders
+fix them like any other issue.
+
+- **Builder** (`scripts/agent.sh`): one Claude worker, plus an Ollama worker for
+  `risk:low` issues (if it fails, the issue gets `ollama-failed` and Claude takes it).
+  It first revises its PRs labeled `changes-requested`, then implements `agent:ready`
+  issues (oldest first; issues whose `Depends on #N` lines name open issues wait).
+  While 15 or more agent PRs are open (`AGENT_MAX_OPEN_PRS`), it only revises.
+- **Product/review** (`scripts/product.sh`, Claude only): reviews each new PR commit
+  and either approves (`agent:approved`, merged once CI is green) or requests specific
+  changes. Roughly hourly, and whenever nothing is ready, it grooms the backlog against
+  `docs/GOALS.md` and the live Lighthouse report. Once a day it posts a digest on the
+  pinned "Project status" issue; the human steers by commenting there.
+
+The loops run the model and `checks()` as a second user, `sandbox`, in its own clone
+(`scripts/lib.sh`, "Sandbox"; `scripts/sandbox-setup.sh`). Only commits and `.agent/`
+files come back. In the loop scripts, run anything that touches model-written content
+with `work`, never in the script's own repository.
+
+When you are the builder:
+
+- Do the issue, then commit on the current branch with a clear message. Don't push or
+  open PRs: the script does that.
+- If the issue is too big for one PR, implement a coherent slice and describe the
+  remaining work as follow-ups.
+- To file follow-up issues, write them to `.agent/followups.md`, one per `## Title`
+  section, with the body below it. Add `Depends on #N` lines when one must merge first.
+  Add a line `risk: low` only if it touches no protected path. Work that needs repo
+  admin settings, homelab configuration, a Foster framework change or the owner's taste
+  must have a line `human: yes`: it is filed as `needs-human` for the owner and no
+  builder takes it. Before filing, check the open `agent:needs-help` and `needs-human`
+  issues and don't file the same ask again, even reworded. The script turns them into
+  issues and doesn't commit the file.
+- When revising after review, address every required change. If you disagree with one,
+  explain why in `.agent/reply.md` instead.
+- If you're blocked (the goal is unclear, a decision is needed), write the question to
+  `.agent/blocked.md` and stop. The script posts it on the issue for the human.
+
+When you are the reviewer: never modify code; write `.agent/review.json` as instructed.
+Block only on what must change before merge; put nice-to-haves in follow-ups.

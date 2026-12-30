@@ -1,0 +1,95 @@
+name: Ops
+
+# Ops loop: reviews the last 6 hours of Actions and agent activity for problems
+# with the pipeline itself and files issues for the builders. See scripts/ops.sh.
+
+on:
+  schedule:
+    - cron: "17 */2 * * *"
+  workflow_dispatch:
+    inputs:
+      hours:
+        description: "Look-back window in hours"
+        default: "6"
+
+concurrency:
+  group: ops
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+  checks: read
+  actions: write
+
+jobs:
+  step:
+    runs-on: arc-runner-set-k8s
+    container: rust:1-trixie
+    timeout-minutes: 60
+    env:
+      # Uncapped, cargo starts 24 rustc jobs and test threads per run and the
+      # shared node kills jobs with exit 137 (#1132). lint-workflows.py enforces this.
+      CARGO_BUILD_JOBS: "4"
+      RUST_TEST_THREADS: "4"
+    steps:
+      - name: Tools
+        timeout-minutes: 15
+        run: |
+          apt-get update -qq && apt-get install -y -qq sudo gh jq python3 >/dev/null
+          rustup component add rustfmt clippy
+          rustup target add wasm32-unknown-unknown
+          # foster-server/rust-toolchain.toml asks for "stable"; the image's
+          # toolchain is named by version, and the sandbox user can't install
+          # one. Link the image's toolchain under that name instead.
+          rustup toolchain link stable "$(rustc --print sysroot)"
+          # Claude Code refuses to run unattended as root, so the agent runs as
+          # an unprivileged user with the runner's uid (owner of the checkout).
+          useradd -u 1001 -m -s /bin/bash agent
+          setpriv --reuid=1001 --regid=1001 --init-groups env HOME=/home/agent \
+            sh -c '
+              # The installer downloads more than install.sh, so retry all of it.
+              for i in 1 2 3; do
+                if timeout -k 10 180 bash -o pipefail -c "curl -fsSL https://claude.ai/install.sh | bash" &&
+                  timeout -k 10 30 "$HOME/.local/bin/claude" --version; then
+                  exit 0
+                fi
+                echo "Claude Code install attempt $i of 3 failed" >&2
+                if [ "$i" -lt 3 ]; then sleep $((i * 10)); fi
+              done
+              exit 1'
+          # Root-owned, so model code can't replace it (#1180).
+          install -m 0755 "$(readlink -f /home/agent/.local/bin/claude)" /usr/local/bin/claude
+      # Always main: PR-triggered runs would otherwise run the PR's own copy
+      # of these scripts with the secrets (and could approve themselves).
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: main
+          token: ${{ secrets.AGENT_GH_TOKEN }}
+          # Keeps the PAT out of .git/config; scripts/lib.sh authenticates git.
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Run ops review
+        env:
+          GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN }}
+          CI_TOKEN: ${{ github.token }}
+          OPS_HOURS: ${{ inputs.hours || '6' }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+        run: |
+          chown -R agent "$GITHUB_WORKSPACE"
+          # Creates the user that runs model-written code (#1180).
+          scripts/sandbox-setup.sh
+          exec setpriv --reuid=1001 --regid=1001 --init-groups \
+            env HOME=/home/agent PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
+            SANDBOX_USER=sandbox scripts/ops.sh
+      # Tells an OOM kill (non-zero oom_kill) apart from other exit 137s (#1132).
+      # It can't run if the job container itself is gone.
+      - name: Memory peak and OOM events
+        if: always()
+        run: grep -H . /sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory.events || true
+      - name: Upload logs
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: ops-logs-${{ github.run_id }}
+          path: .agent-logs/
+          if-no-files-found: ignore

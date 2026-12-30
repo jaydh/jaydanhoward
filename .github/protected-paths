@@ -1,0 +1,22 @@
+# Changes to these paths get a strict review from the product loop and are
+# called out in the daily digest.
+# Shell globs, matched against repo-relative paths (** crosses directories).
+# CI, the image build and the agent loops.
+.github/**
+scripts/**
+ci/**
+CLAUDE.md
+docs/GOALS.md
+foster-server/Dockerfile
+# Dependencies (client weight, supply chain).
+**/Cargo.toml
+**/Cargo.lock
+package.json
+package-lock.json
+# Production database schema: migrations run at startup.
+foster-server/migrations/**
+# Auth, abuse blocking and every request's path.
+foster-server/src/ingest.rs
+foster-server/src/visitor_review.rs
+foster-server/src/site_middleware.rs
+foster-server/src/main.rs
