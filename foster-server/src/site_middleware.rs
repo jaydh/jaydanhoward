@@ -81,6 +81,13 @@ fn has_hash_segment(path: &str) -> bool {
         .any(|seg| seg.len() >= 8 && seg.chars().all(|c| c.is_ascii_hexdigit()))
 }
 
+/// Error responses must never be cached by the CDN or a browser: a block page
+/// (403, with the visitor's IP) or a transient 5xx cached at an asset path was
+/// served to every visitor for weeks (#39).
+fn error_cache_policy(status: axum::http::StatusCode) -> Option<&'static str> {
+    (status.is_client_error() || status.is_server_error()).then_some("private, no-store")
+}
+
 /// Same extension-based policy as the real site, plus versioned caching for
 /// the WASM bundles (`/pkg`, `/widgets`) — see [`bundle_cache_policy`].
 pub async fn cache_control(req: Request, next: Next) -> Response {
@@ -92,7 +99,9 @@ pub async fn cache_control(req: Request, next: Next) -> Response {
         return response;
     }
 
-    let cache_header = if let Some(policy) = bundle_cache_policy(&path, query.as_deref()) {
+    let cache_header = if let Some(policy) = error_cache_policy(response.status()) {
+        policy
+    } else if let Some(policy) = bundle_cache_policy(&path, query.as_deref()) {
         policy
     } else if path.ends_with(".js") && has_hash_segment(&path) {
         "public, max-age=31536000, immutable"
@@ -283,5 +292,24 @@ mod tests {
             Some("no-cache")
         );
         assert_eq!(bundle_cache_policy("/favicon.ico", Some("v=p1")), None);
+    }
+
+    #[test]
+    fn errors_are_never_cached() {
+        use axum::http::StatusCode;
+        for code in [403, 404, 429, 500, 503] {
+            assert_eq!(
+                error_cache_policy(StatusCode::from_u16(code).unwrap()),
+                Some("private, no-store"),
+                "{code}"
+            );
+        }
+        for code in [200, 204, 301, 304] {
+            assert_eq!(
+                error_cache_policy(StatusCode::from_u16(code).unwrap()),
+                None,
+                "{code}"
+            );
+        }
     }
 }
