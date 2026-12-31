@@ -10,7 +10,11 @@ test('conjunction events do not flash after loading completes', async ({ page })
   // Conjunction screening is nested inside the Satellites section (matching
   // the real site's src/components/app.rs layout), not its own top-level id.
   await page.locator('[fx-machine="conjunction"]').scrollIntoViewIfNeeded();
-  await page.click('#conjunction-start').catch(() => {});
+  // The button is disabled while a screening runs, and the server starts
+  // one by itself when the newest saved screening is over a day old (always,
+  // on CI's empty database). That one serves this test just as well, so
+  // don't wait for the button to come back.
+  await page.click('#conjunction-start', { timeout: 3_000 }).catch(() => {});
 
   // Give the server 15 s to start a screening. If CelesTrak is unreachable (CI with
   // no egress to external hosts), screening never completes — skip rather than
