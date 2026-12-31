@@ -46,6 +46,34 @@ void main() {
 }"#;
 
 const POLL_MS: i32 = 1000;
+/// Interpolate only between samples at most this far apart in sim time
+/// (the server's fastest speed is 40 sim-minutes a second). A bigger gap or
+/// a step backwards (the 24h grid wrapping, a TLE refresh) snaps instead.
+const MAX_SAMPLE_GAP_MS: f64 = 60.0 * 60_000.0;
+
+/// Point `t` of the way from `a` to `b` along the arc between them: the
+/// direction turns on a great circle and the radius blends linearly. A
+/// straight line between two samples cuts through the globe, so points
+/// dove in and out of it between polls.
+fn arc_lerp(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
+    let norm = |v: [f32; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    let (ra, rb) = (norm(a), norm(b));
+    let linear = || std::array::from_fn(|k| a[k] + (b[k] - a[k]) * t);
+    if ra < 1e-6 || rb < 1e-6 {
+        return linear();
+    }
+    let cos = ((a[0] * b[0] + a[1] * b[1] + a[2] * b[2]) / (ra * rb)).clamp(-1.0, 1.0);
+    let omega = cos.acos();
+    if omega < 1e-3 || omega > std::f32::consts::PI - 1e-3 {
+        return linear();
+    }
+    let (wa, wb) = (
+        ((1.0 - t) * omega).sin() / omega.sin(),
+        (t * omega).sin() / omega.sin(),
+    );
+    let r = ra + (rb - ra) * t;
+    std::array::from_fn(|k| (wa * a[k] / ra + wb * b[k] / rb) * r)
+}
 
 fn color(band: u8, astranis: bool) -> [f32; 3] {
     if astranis {
@@ -584,12 +612,15 @@ pub fn mount(_el: Element) {
         }
         let s = samples.borrow();
         if let Some((curr, curr_at)) = &s.curr {
-            // Interpolate between the two latest samples (same satellite
-            // order), extrapolating up to 30% past the latest.
+            // Interpolate along each orbit between the two latest samples
+            // (same satellite order), extrapolating up to 30% past the latest.
             let lerp = s
                 .prev
                 .as_ref()
-                .filter(|(p, _)| p.sats.len() == curr.sats.len())
+                .filter(|(p, _)| {
+                    let gap = curr.time_ms - p.time_ms;
+                    p.sats.len() == curr.sats.len() && gap > 0.0 && gap <= MAX_SAMPLE_GAP_MS
+                })
                 .map(|(p, p_at)| {
                     let span = if curr_at - p_at > 0.0 {
                         curr_at - p_at
@@ -606,10 +637,7 @@ pub fn mount(_el: Element) {
                     continue;
                 }
                 let [x, y, z] = match lerp {
-                    Some((p, t)) => {
-                        let a = p.sats[i].pos;
-                        std::array::from_fn(|k| a[k] + (b.pos[k] - a[k]) * t)
-                    }
+                    Some((p, t)) => arc_lerp(p.sats[i].pos, b.pos, t),
                     None => b.pos,
                 };
                 let c = color(b.band, b.astranis);
@@ -621,4 +649,26 @@ pub fn mount(_el: Element) {
         renderer.borrow_mut().render(&fit_canvas(&canvas));
         0
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::arc_lerp;
+
+    #[test]
+    fn arc_lerp_stays_on_the_orbit() {
+        // A quarter orbit at radius 2: the midpoint keeps radius 2 (a
+        // straight line would dip to 1.41, inside a unit globe's shell).
+        let m = arc_lerp([2.0, 0.0, 0.0], [0.0, 2.0, 0.0], 0.5);
+        let r = (m[0] * m[0] + m[1] * m[1] + m[2] * m[2]).sqrt();
+        assert!((r - 2.0).abs() < 1e-4, "{r}");
+        assert!((m[0] - m[1]).abs() < 1e-4);
+        assert_eq!(
+            arc_lerp([1.0, 0.0, 0.0], [0.0, 1.0, 0.0], 0.0),
+            [1.0, 0.0, 0.0]
+        );
+        // Radius blends between samples.
+        let h = arc_lerp([1.0, 0.0, 0.0], [0.0, 3.0, 0.0], 0.5);
+        assert!(((h[0] * h[0] + h[1] * h[1]).sqrt() - 2.0).abs() < 1e-4);
+    }
 }
