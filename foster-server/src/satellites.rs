@@ -10,14 +10,19 @@
 //! on every `requestAnimationFrame`. This module instead runs the same
 //! `sgp4` crate and math *once per server tick* (shared across every
 //! connected client, not per-tab), caches the resulting position snapshot,
-//! and serves it from `GET /api/satellites`. The browser side — the Rust
+//! and serves it from `GET /api/satellites/v2`
+//! (binary, see `satellites_wire.rs`). The browser side — the Rust
 //! WebGL widget in `widgets/satellites` (lazy-loaded via Foster's
 //! `fx-widget`) — polls it and interpolates between the two most recent
 //! snapshots for smooth motion instead of recomputing SGP4 every frame.
 
+use crate::satellites_wire as wire;
+use axum::body::Bytes;
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
+use axum::response::IntoResponse;
 use chrono::{DateTime, Utc};
 use rayon::prelude::*;
-use serde_json::{json, Value};
+use serde_json::Value;
 use sgp4::{Constants, Elements};
 use sqlx::PgPool;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -33,11 +38,28 @@ const STEP_MS: f64 = STEP_MINUTES * 60_000.0;
 const TLE_TTL: Duration = Duration::from_secs(6 * 3600);
 const TICK: Duration = Duration::from_millis(1000);
 
-// Astranis satellite pinning/highlighting (same NORAD IDs and rationale as
-// the real satellite_renderer.rs/satellite_tracker.rs) is applied entirely
-// client-side in widgets/satellites, since it only affects rendering
-// (color + orbit-filter bypass), not the real position data this module
-// computes and serves.
+// Astranis satellites get their own flag on the wire (same NORAD IDs as the
+// real satellite_renderer.rs/satellite_tracker.rs); the widget highlights
+// them and filters them independently of orbit bands.
+const ASTRANIS_IDS: [u32; 5] = [56371, 62454, 62455, 62456, 62457];
+
+/// Orbit band, in the order of the page's filter buttons: LEO <600 km, LEO,
+/// MEO <20 Mm, MEO <35 Mm, GEO, HEO.
+fn band_index(altitude_km: f64, inclination_deg: f64) -> u8 {
+    if altitude_km > 35000.0 && altitude_km < 37000.0 && inclination_deg.abs() < 5.0 {
+        4
+    } else if altitude_km < 600.0 {
+        0
+    } else if altitude_km < 2000.0 {
+        1
+    } else if altitude_km < 20000.0 {
+        2
+    } else if altitude_km < 35000.0 {
+        3
+    } else {
+        5
+    }
+}
 
 struct RealSat {
     norad_id: u32,
@@ -70,7 +92,7 @@ impl RealSat {
     /// Real position at an absolute unix-ms timestamp, in the render's
     /// coordinate convention (x,z equatorial / y polar, Earth-radius units)
     /// — identical swap and scale to the real `satellite_calculations.rs`.
-    fn position_at(&self, time_ms: f64) -> Option<Value> {
+    fn position_at(&self, time_ms: f64) -> Option<wire::Sat> {
         let minutes_j2000 = (time_ms - J2000_UNIX_MS) / 60_000.0;
         let epoch_minutes = self.epoch_j2000_years * 365.25 * 24.0 * 60.0;
         let tsince = minutes_j2000 - epoch_minutes;
@@ -82,14 +104,15 @@ impl RealSat {
         let p = prediction.position;
         let distance_from_center = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
         let altitude_km = distance_from_center - EARTH_RADIUS_KM;
-        Some(json!({
-            "x": p[0] * scale,
-            "y": p[2] * scale,
-            "z": -(p[1] * scale),
-            "altitude_km": altitude_km,
-            "inclination_deg": self.inclination_deg,
-            "norad_id": self.norad_id,
-        }))
+        let astranis = if ASTRANIS_IDS.contains(&self.norad_id) {
+            wire::ASTRANIS_FLAG
+        } else {
+            0
+        };
+        Some(wire::Sat {
+            pos: [p[0] * scale, p[2] * scale, -(p[1] * scale)].map(|v| v as f32),
+            meta: band_index(altitude_km, self.inclination_deg) | astranis,
+        })
     }
 }
 
@@ -228,7 +251,8 @@ async fn refresh_and_cache(pool: &Option<PgPool>) -> Cache {
 pub struct SatellitesRuntime {
     pub running: Arc<AtomicBool>,
     pub steps_per_tick: Arc<AtomicU32>,
-    pub snapshot: Arc<RwLock<Value>>,
+    /// The encoded response body, replaced once per tick.
+    pub snapshot: Arc<RwLock<Bytes>>,
 }
 
 impl SatellitesRuntime {
@@ -238,11 +262,7 @@ impl SatellitesRuntime {
             // 12 steps/tick * 5 sim-min/step @ 1 tick/sec = 1 sim-hour/sec,
             // matching the real site's default ("1.0h/s" shown pre-hydration).
             steps_per_tick: Arc::new(AtomicU32::new(12)),
-            snapshot: Arc::new(RwLock::new(json!({
-                "time_ms": 0.0,
-                "count": 0,
-                "positions": [],
-            }))),
+            snapshot: Arc::new(RwLock::new(wire::encode(0.0, &[]).into())),
         }
     }
 }
@@ -330,24 +350,123 @@ pub fn spawn_background_loop(runtime: Arc<SatellitesRuntime>, pool: Option<PgPoo
 
             let time_ms = cache.time_points.get(index).copied().unwrap_or(0.0);
             let sats = &cache.sats;
-            let positions: Vec<Value> = tokio::task::block_in_place(|| {
-                sats.par_iter()
+            let body = tokio::task::block_in_place(|| {
+                let positions: Vec<wire::Sat> = sats
+                    .par_iter()
                     .filter_map(|s| s.position_at(time_ms))
-                    .collect()
+                    .collect();
+                wire::encode(time_ms, &positions)
             });
-
-            let snap = json!({
-                "time_ms": time_ms,
-                "count": positions.len(),
-                "positions": positions,
-            });
-            *runtime.snapshot.write().await = snap;
+            *runtime.snapshot.write().await = body.into();
         }
     });
 }
 
 pub async fn get_positions(
     state: axum::extract::State<Arc<SatellitesRuntime>>,
-) -> axum::Json<Value> {
-    axum::Json(state.0.snapshot.read().await.clone())
+) -> impl IntoResponse {
+    let body = state.0.snapshot.read().await.clone();
+    (
+        [
+            (CONTENT_TYPE, "application/octet-stream"),
+            // A live position is stale a second later.
+            (CACHE_CONTROL, "no-store"),
+        ],
+        body,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::satellites_wire::{decode, encode, Sat, Snapshot, MAX_COORD};
+
+    #[test]
+    fn wire_round_trip() {
+        let sats = vec![
+            Sat {
+                pos: [1.064, -0.5, 0.0],
+                meta: 0,
+            },
+            Sat {
+                pos: [-6.61, 0.001, 42.0],
+                meta: 4 | wire::ASTRANIS_FLAG,
+            },
+        ];
+        let body = encode(1_234_567.0, &sats);
+        assert_eq!(body.len(), 16 + 7 * sats.len());
+        let back = decode(&body).expect("own encoding decodes");
+        assert_eq!(back.time_ms, 1_234_567.0);
+        assert_eq!(back.sats.len(), sats.len());
+        for (a, b) in sats.iter().zip(&back.sats) {
+            assert_eq!(a.meta, b.meta);
+            for (x, y) in a.pos.iter().zip(b.pos) {
+                // Under 12 km out to GEO, under 30 km beyond.
+                let tolerance = if x.abs() < 7.0 { 0.0019 } else { 0.0047 };
+                assert!((x - y).abs() < tolerance, "{x} decoded as {y}");
+            }
+        }
+    }
+
+    #[test]
+    fn wire_clamps_out_of_range_positions() {
+        let body = encode(
+            0.0,
+            &[Sat {
+                pos: [1e9, f32::NEG_INFINITY, f32::NAN],
+                meta: 5,
+            }],
+        );
+        let back = decode(&body).expect("own encoding decodes");
+        assert_eq!(back.sats[0].pos, [MAX_COORD, -MAX_COORD, 0.0]);
+    }
+
+    #[test]
+    fn wire_empty_snapshot() {
+        assert_eq!(
+            decode(&encode(0.0, &[])),
+            Some(Snapshot {
+                time_ms: 0.0,
+                sats: Vec::new()
+            })
+        );
+    }
+
+    #[test]
+    fn wire_rejects_other_bodies() {
+        let body = encode(
+            0.0,
+            &[Sat {
+                pos: [1.0; 3],
+                meta: 0,
+            }],
+        );
+        assert_eq!(decode(&body[..body.len() - 1]), None);
+        assert_eq!(decode(&[body.as_slice(), &[0]].concat()), None);
+        assert_eq!(
+            decode(b"{\"time_ms\":0,\"count\":0,\"positions\":[]}"),
+            None
+        );
+        assert_eq!(decode(b""), None);
+        let mut next_version = body;
+        next_version[3] += 1;
+        assert_eq!(decode(&next_version), None);
+    }
+
+    #[test]
+    fn bands() {
+        assert_eq!(band_index(550.0, 53.0), 0);
+        assert_eq!(band_index(1200.0, 87.0), 1);
+        assert_eq!(band_index(19000.0, 55.0), 2);
+        assert_eq!(band_index(23000.0, 56.0), 3);
+        assert_eq!(band_index(35786.0, 0.1), 4);
+        assert_eq!(band_index(35786.0, 40.0), 5);
+    }
+
+    #[tokio::test]
+    async fn positions_are_never_cached() {
+        let state = axum::extract::State(Arc::new(SatellitesRuntime::new()));
+        let response = get_positions(state).await.into_response();
+        assert_eq!(response.headers()[CACHE_CONTROL], "no-store");
+    }
 }

@@ -49,3 +49,12 @@ test('API routes return non-500 on initial load', async ({ page }) => {
   if (failures.length) console.log('500 errors:', failures);
   expect(failures, 'No unexpected server 500s').toHaveLength(0);
 });
+
+// Live positions are stale a second later: a cached response froze the globe.
+// Served (empty) even in CI, where CelesTrak is unreachable.
+test('satellite positions are never cached', async ({ request }) => {
+  const res = await request.get('/api/satellites/v2');
+  expect(res.status()).toBe(200);
+  expect(res.headers()['cache-control']).toBe('no-store');
+  expect((await res.body()).subarray(0, 4)).toEqual(Buffer.from('SAT\x01'));
+});

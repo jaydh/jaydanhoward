@@ -14,6 +14,9 @@ mod photography;
 mod prometheus_client;
 mod request_trace;
 mod satellites;
+// Decoding is for the widget, which includes the same file; here only tests use it.
+#[allow(dead_code)]
+mod satellites_wire;
 mod security_audit;
 mod site_middleware;
 mod visitor_review;
@@ -312,7 +315,8 @@ async fn main() {
     let world_map_svg = std::sync::Arc::new(visitors::fetch_world_map_svg(&http_client).await);
 
     let satellites_router = Router::new()
-        .route("/api/satellites", get(satellites::get_positions))
+        // Versioned with the wire format (satellites_wire.rs).
+        .route("/api/satellites/v2", get(satellites::get_positions))
         .with_state(satellites_runtime);
 
     let world_map_router = {
