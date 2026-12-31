@@ -1,8 +1,8 @@
 import { test, expect, Page } from '@playwright/test';
 
 // The web font swaps in after first paint. The header must not change height
-// when it does (that moved all of main#about on phones: CLS 0.302), even when
-// no metric-matched local fallback exists and the fallback is much wider or
+// when it does (that moved all of main#about on phones), even when no
+// metric-matched local fallback exists and the fallback is much wider or
 // narrower than Plex.
 
 async function headerGeometry(page: Page, fallback?: string) {
@@ -10,30 +10,45 @@ async function headerGeometry(page: Page, fallback?: string) {
   await page.goto('/');
   if (fallback) await page.addStyleTag({ content: `body { font-family: ${fallback} !important; }` });
   await page.evaluate(() => document.fonts.ready);
-  const geometry = await page.evaluate(() => ({
-    navHeight: document.querySelector('nav')!.getBoundingClientRect().height,
-    aboutTop: document.querySelector('main#about')!.getBoundingClientRect().top,
-    plexLoaded: [...document.fonts].some(f => f.family.replace(/"/g, '') === 'IBM Plex Sans' && f.status === 'loaded'),
-    // Rightmost header link or button past the viewport edge.
-    overflow: Math.max(...[...document.querySelectorAll('.nav-links > a, nav .icon-btn')]
-      .map(e => e.getBoundingClientRect().right)) - document.documentElement.clientWidth,
-  }));
+  const geometry = await page.evaluate(() => {
+    const box = (e: Element) => e.getBoundingClientRect();
+    const logo = box(document.querySelector('.logo')!);
+    const foot = box(document.querySelector('.nav-foot')!);
+    const width = document.documentElement.clientWidth;
+    return {
+      navHeight: box(document.querySelector('nav')!).height,
+      aboutTop: box(document.querySelector('main#about')!).top,
+      plexLoaded: [...document.fonts].some(f => f.family.replace(/"/g, '') === 'IBM Plex Sans' && f.status === 'loaded'),
+      // Logo beside the buttons, not above them or under them.
+      oneTopRow: foot.top < logo.bottom && logo.top < foot.bottom && logo.right <= foot.left,
+      linkRows: new Set([...document.querySelectorAll('.nav-links > a')].map(a => Math.round(box(a).top))).size,
+      // The links scroll sideways, so only the first row has to fit.
+      headerOverflow: Math.max(...[...document.querySelectorAll('.logo, .nav-foot button')]
+        .map(e => box(e).right)) - width,
+      pageOverflow: document.documentElement.scrollWidth - width,
+    };
+  });
   await page.unroute('**/*.woff2');
   return geometry;
 }
 
 for (const width of [320, 360, 412]) {
-  test(`header does not shift when the web font loads (${width}px)`, async ({ page }) => {
+  test(`compact header does not shift when the web font loads (${width}px)`, async ({ page }) => {
     await page.setViewportSize({ width, height: 823 });
     const loaded = await headerGeometry(page);
     expect(loaded.plexLoaded, 'Plex loaded').toBe(true);
-    expect(loaded.overflow, 'header fits the viewport').toBeLessThanOrEqual(0);
 
-    for (const fallback of ['monospace', 'serif']) {
-      const before = await headerGeometry(page, fallback);
-      expect(before.plexLoaded, 'Plex blocked').toBe(false);
-      expect(Math.abs(before.aboutTop - loaded.aboutTop), `main#about top, ${fallback}`).toBeLessThanOrEqual(1);
-      expect(Math.abs(before.navHeight - loaded.navHeight), `nav height, ${fallback}`).toBeLessThanOrEqual(1);
+    // The second `monospace` keeps Chromium from shrinking the font size.
+    for (const fallback of [undefined, 'monospace, monospace', 'serif']) {
+      const geometry = fallback ? await headerGeometry(page, fallback) : loaded;
+      const font = fallback ?? 'Plex';
+      if (fallback) expect(geometry.plexLoaded, 'Plex blocked').toBe(false);
+      expect(geometry.oneTopRow, `logo and buttons on one row, ${font}`).toBe(true);
+      expect(geometry.linkRows, `links on one row, ${font}`).toBe(1);
+      expect(geometry.headerOverflow, `logo and buttons fit, ${font}`).toBeLessThanOrEqual(0);
+      expect(geometry.pageOverflow, `no horizontal page overflow, ${font}`).toBeLessThanOrEqual(0);
+      expect(Math.abs(geometry.aboutTop - loaded.aboutTop), `main#about top, ${font}`).toBeLessThanOrEqual(1);
+      expect(Math.abs(geometry.navHeight - loaded.navHeight), `nav height, ${font}`).toBeLessThanOrEqual(1);
     }
   });
 }
