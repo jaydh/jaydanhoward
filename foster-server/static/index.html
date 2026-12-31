@@ -511,6 +511,7 @@
       .nav-links { flex-direction: column; align-items: stretch; margin-left: 0; gap: 0.1rem; flex-wrap: nowrap; }
       .nav-links a { padding: 0.45rem 0 0.45rem 0.9rem; border-left: 1px solid var(--border); }
       .nav-links a.active { border-left: 2px solid var(--accent); padding-left: calc(0.9rem - 1px); }
+      .nav-links a.active::after { display: none; }
       .nav-foot { margin-top: auto; flex-wrap: wrap; gap: 0.25rem; }
       .utc-clock { width: 100%; padding-bottom: 0.25rem; }
       .contact-menu { top: auto; bottom: 100%; left: 0; right: auto; margin: 0 0 0.5rem; }
