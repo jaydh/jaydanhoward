@@ -990,11 +990,12 @@
       <code>satellite_calculations.rs</code>/<code>satellite_renderer.rs</code>/
       <code>satellite_tracker.rs</code>. The WebGL2 shader/matrix/camera
       pipeline is a line-for-line port. Propagation itself runs server-side
-      once per tick (shared by every visitor) instead of in-browser WASM —
-      see <code>src/satellites.rs</code> for why — and the client
-      interpolates smoothly between real snapshots.
+      (each snapshot computed once and shared by every visitor) instead of
+      in-browser WASM — see <code>src/satellites.rs</code> for why. Play,
+      pause and speed are yours alone; the client interpolates along each
+      orbit between snapshots.
     </p>
-    <div fx-machine="satellites" class="sat-box">
+    <div class="sat-box">
       <div class="sat-canvas-wrap" fx-widget="/widgets/satellites/satellites_widget.js?v=__WIDGETS_V__">
         <canvas id="sat-canvas" width="1200" height="600">Your browser does not support canvas</canvas>
         <div class="sat-controls sat-controls-zoom">
@@ -1012,14 +1013,11 @@
           <div class="sat-hud-time">Time: <span id="sat-time">--:--</span> UTC</div>
           <div class="sat-hud-speed">
             <span>Speed:</span>
-            <button fx-on="click->speed_down">&minus;</button>
-            <span fx-text="speed_label"></span>
-            <button fx-on="click->speed_up">+</button>
+            <button id="sat-speed-down" aria-label="Slower">&minus;</button>
+            <span id="sat-speed-label">20m/s</span>
+            <button id="sat-speed-up" aria-label="Faster">+</button>
           </div>
-          <button fx-on="click->toggle_run" aria-label="Pause or resume simulation">
-            <span fx-show="running">Pause</span>
-            <span fx-show="paused">Run</span>
-          </button>
+          <button id="sat-run" aria-label="Pause or resume simulation">Pause</button>
         </div>
       </div>
       <div class="sat-filters">
@@ -1032,7 +1030,7 @@
         <button class="sat-filter" data-band="5" style="--dot:#cc99ff">HEO</button>
         <button class="sat-filter" data-band="astranis" style="--dot:#00dcb4">Astranis</button>
       </div>
-    </div><!-- /fx-machine=satellites -->
+    </div><!-- /sat-box -->
 
     <h2>Conjunction Screening</h2>
     <p>

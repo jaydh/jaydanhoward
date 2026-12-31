@@ -244,77 +244,10 @@ async fn main() {
     machines.insert("request_trace".to_string(), request_trace_machine);
 
     // Real 3D satellite tracking — see satellites.rs for the full rationale.
-    // The shared "satellites" machine owns run/pause + playback speed; the
-    // propagation loop is a shared tokio task, and the globe is the Rust
-    // WebGL widget in ../widgets/satellites.
+    // The server keeps the TLE set and serves a snapshot per grid index; run/
+    // pause and speed are per-visitor, in the WebGL widget (../widgets/satellites).
     let satellites_runtime = std::sync::Arc::new(satellites::SatellitesRuntime::new());
     satellites::spawn_background_loop(satellites_runtime.clone(), Some(pg_pool.clone()));
-
-    let satellites_machine = {
-        let running_for_pause = satellites_runtime.running.clone();
-        let running_for_resume = satellites_runtime.running.clone();
-        let steps_up_running = satellites_runtime.steps_per_tick.clone();
-        let steps_up_paused = satellites_runtime.steps_per_tick.clone();
-        let steps_down_running = satellites_runtime.steps_per_tick.clone();
-        let steps_down_paused = satellites_runtime.steps_per_tick.clone();
-
-        /// Context for a sim speed: each tick advances `steps` 5-minute steps,
-        /// labeled as sim time per real second.
-        fn steps_ctx(steps: u32) -> serde_json::Value {
-            let sim_min_per_sec = steps as f64 * 5.0;
-            let label = if sim_min_per_sec < 60.0 {
-                format!("{sim_min_per_sec:.0}m/s")
-            } else {
-                format!("{:.1}h/s", sim_min_per_sec / 60.0)
-            };
-            serde_json::json!({ "steps_per_tick": steps, "speed_label": label })
-        }
-
-        // Shared: it drives the one server-side simulation (running flag +
-        // speed are process-wide atomics), so every visitor sees the same
-        // run/pause state and speed.
-        MachineBuilder::new(
-            "satellites",
-            "running",
-            steps_ctx(satellites::DEFAULT_STEPS),
-        )
-        .state("paused")
-        .on("running", "toggle_run", "paused", move |ctx, _| {
-            running_for_pause.store(false, std::sync::atomic::Ordering::Relaxed);
-            Ok(ctx)
-        })
-        .on("paused", "toggle_run", "running", move |ctx, _| {
-            running_for_resume.store(true, std::sync::atomic::Ordering::Relaxed);
-            Ok(ctx)
-        })
-        .on("running", "speed_up", "running", move |_ctx, _| {
-            let next = (steps_up_running.load(std::sync::atomic::Ordering::Relaxed) * 2)
-                .min(satellites::MAX_STEPS);
-            steps_up_running.store(next, std::sync::atomic::Ordering::Relaxed);
-            Ok(steps_ctx(next))
-        })
-        .on("paused", "speed_up", "paused", move |_ctx, _| {
-            let next = (steps_up_paused.load(std::sync::atomic::Ordering::Relaxed) * 2)
-                .min(satellites::MAX_STEPS);
-            steps_up_paused.store(next, std::sync::atomic::Ordering::Relaxed);
-            Ok(steps_ctx(next))
-        })
-        .on("running", "speed_down", "running", move |_ctx, _| {
-            let cur = steps_down_running.load(std::sync::atomic::Ordering::Relaxed);
-            let next = (cur / 2).max(1);
-            steps_down_running.store(next, std::sync::atomic::Ordering::Relaxed);
-            Ok(steps_ctx(next))
-        })
-        .on("paused", "speed_down", "paused", move |_ctx, _| {
-            let cur = steps_down_paused.load(std::sync::atomic::Ordering::Relaxed);
-            let next = (cur / 2).max(1);
-            steps_down_paused.store(next, std::sync::atomic::Ordering::Relaxed);
-            Ok(steps_ctx(next))
-        })
-        .shared()
-        .build()
-    };
-    machines.insert("satellites".to_string(), satellites_machine);
 
     let http_client = reqwest::Client::new();
     let world_map_svg = std::sync::Arc::new(visitors::fetch_world_map_svg(&http_client).await);
