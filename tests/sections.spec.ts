@@ -63,3 +63,34 @@ test('pathfinding canvases have non-zero dimensions', async ({ page }) => {
   expect(size.w, 'canvas width > 0').toBeGreaterThan(0);
   expect(size.h, 'canvas height > 0').toBeGreaterThan(0);
 });
+
+// Lighthouse "heading-order": each section starts at its one h1 and never
+// jumps down more than a level. Reads the DOM, so hidden tabs count too.
+test('headings never skip a level within a section', async ({ page }) => {
+  await page.goto('/');
+  const sections = await page.locator('main').evaluateAll(mains => mains.map(main => ({
+    id: main.id,
+    levels: Array.from(main.querySelectorAll('h1,h2,h3,h4,h5,h6'), h => Number(h.tagName[1])),
+  })));
+  expect(sections.length).toBeGreaterThan(0);
+  for (const { id, levels } of sections) {
+    expect(levels[0], `#${id} starts with an h1`).toBe(1);
+    expect(levels.filter(l => l === 1), `#${id} has one h1`).toHaveLength(1);
+    levels.slice(1).forEach((level, i) => {
+      expect(level - levels[i], `#${id} headings ${levels.join(',')}`).toBeLessThanOrEqual(1);
+    });
+  }
+});
+
+// The card and panel titles are h2s for the outline only: they must not look
+// like section dividers.
+test('card titles do not get the section-divider style', async ({ page }) => {
+  await page.goto('/');
+  for (const selector of ['.cluster-header h2', '.life-settings-header h2']) {
+    const title = page.locator(selector);
+    await expect(title).toHaveCSS('border-top-width', '0px');
+    await expect(title).toHaveCSS('padding-top', '0px');
+    await expect(title).toHaveCSS('margin-top', '0px');
+    await expect(title).toHaveCSS('margin-bottom', '0px');
+  }
+});
