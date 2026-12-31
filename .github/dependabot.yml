@@ -1,0 +1,10 @@
+version: 2
+updates:
+  # Workflow and composite-action versions (pinned by SHA): one grouped PR a week.
+  - package-ecosystem: github-actions
+    directories: ["/", "/.github/actions/*"]
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns: ["*"]
