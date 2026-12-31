@@ -3,7 +3,7 @@
 # Shell globs, matched against repo-relative paths (** crosses directories).
 # CI, the image build and the agent loops.
 .github/**
-scripts/**
+.github/loop/**
 ci/**
 CLAUDE.md
 docs/GOALS.md

@@ -1,7 +1,7 @@
 name: Product
 
 # Product/review loop: reviews agent PRs (approve + merge, or request changes
-# that the builder picks up) and grooms the backlog. See scripts/product.sh.
+# that the builder picks up) and grooms the backlog. See jaydh/ci loop/scripts/product.sh.
 
 on:
   # Review as soon as CI finishes on a PR; cron is a backstop.
@@ -42,7 +42,7 @@ jobs:
         (startsWith(github.event.pull_request.head.ref, 'agent/') ||
          contains(github.event.pull_request.labels.*.name, 'agent')))
     # One reviewer slot (one builder feeds it). More slots split PRs by
-    # number % N; merges are serialized by a lock in scripts/product.sh, and
+    # number % N; merges are serialized by a lock in the loop's product.sh, and
     # slot 0 also grooms.
     strategy:
       fail-fast: false
@@ -61,48 +61,25 @@ jobs:
     timeout-minutes: 30
     env:
       # Uncapped, cargo starts 24 rustc jobs and test threads per run and the
-      # shared node kills jobs with exit 137 (#1132). lint-workflows.py enforces this.
+      # shared node kills jobs with exit 137 (#1132). jaydh/ci/workflow-lint enforces this.
       CARGO_BUILD_JOBS: "4"
       RUST_TEST_THREADS: "4"
     steps:
-      - name: Tools
+      - uses: jaydh/ci/loop-setup@94556537d9e9b5bad7289a7c2d737f5884216172 # v1.1.0
         timeout-minutes: 15
-        run: |
-          apt-get update -qq && apt-get install -y -qq sudo gh jq python3 python3-yaml nodejs >/dev/null
-          # foster-server/rust-toolchain.toml asks for "stable"; the image's
-          # toolchain is named by version, and the sandbox user can't install
-          # one later. rustup won't link a toolchain under that reserved name,
-          # so install it here, as root.
-          rustup toolchain install stable --profile minimal \
-            --component rustfmt,clippy --target wasm32-unknown-unknown
-          rustup default stable
-          # Claude Code refuses to run unattended as root, so the agent runs as
-          # an unprivileged user with the runner's uid (owner of the checkout).
-          useradd -u 1001 -m -s /bin/bash agent
-          setpriv --reuid=1001 --regid=1001 --init-groups env HOME=/home/agent \
-            sh -c '
-              # The installer downloads more than install.sh, so retry all of it.
-              for i in 1 2 3; do
-                if timeout -k 10 180 bash -o pipefail -c "curl -fsSL https://claude.ai/install.sh | bash" &&
-                  timeout -k 10 30 "$HOME/.local/bin/claude" --version; then
-                  exit 0
-                fi
-                echo "Claude Code install attempt $i of 3 failed" >&2
-                if [ "$i" -lt 3 ]; then sleep $((i * 10)); fi
-              done
-              exit 1'
-          # Root-owned, so model code can't replace it (#1180).
-          install -m 0755 "$(readlink -f /home/agent/.local/bin/claude)" /usr/local/bin/claude
+        with:
+          rust-targets: wasm32-unknown-unknown
+          packages: nodejs
       # Always main: PR-triggered runs would otherwise run the PR's own copy
-      # of these scripts with the secrets (and could approve themselves).
+      # of the loop config with the secrets (and could approve themselves).
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: main
           token: ${{ secrets.AGENT_GH_TOKEN }}
-          # Keeps the PAT out of .git/config; scripts/lib.sh authenticates git.
+          # Keeps the PAT out of .git/config; the loop scripts authenticate git.
           persist-credentials: false
           fetch-depth: 0
-      - uses: ./.github/actions/sccache
+      - uses: jaydh/ci/sccache@94556537d9e9b5bad7289a7c2d737f5884216172 # v1.1.0
         with:
           uid: "1002"
       - name: Cache
@@ -115,7 +92,10 @@ jobs:
           restore-keys: |
             agent-crates-v2-
             crates-v2-
-      - name: Run product step
+      - uses: jaydh/ci/loop@94556537d9e9b5bad7289a7c2d737f5884216172 # v1.1.0
+        with:
+          role: product
+          logs-name: ${{ format('product-logs-{0}-{1}', github.run_id, matrix.slot) }}
         env:
           GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN }}
           CI_TOKEN: ${{ github.token }}
@@ -126,28 +106,3 @@ jobs:
           OLLAMA_URL: ${{ vars.OLLAMA_URL || 'http://ollama.service.svc.cluster.local:11434' }}
           OLLAMA_MODEL: ${{ vars.OLLAMA_MODEL || 'qwen3.8:27b' }}
           PRODUCT_GROOM: ${{ inputs.groom || 'hourly' }}
-        run: |
-          chown -R agent "$GITHUB_WORKSPACE"
-          # Creates the user that runs model-written code (#1180).
-          scripts/sandbox-setup.sh
-          exec setpriv --reuid=1001 --regid=1001 --init-groups \
-            env HOME=/home/agent PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin \
-            SANDBOX_USER=sandbox scripts/product.sh
-      # Tells an OOM kill (non-zero oom_kill) apart from other exit 137s (#1132).
-      # It can't run if the job container itself is gone.
-      - name: Memory peak and OOM events
-        if: always()
-        run: grep -H . /sys/fs/cgroup/memory.peak /sys/fs/cgroup/memory.events || true
-      # Model runs that fail say why only in their logs; show the tails here.
-      - name: Model log tails
-        if: always()
-        run: for f in .agent-logs/*.log; do [ -f "$f" ] || continue; echo "== $f"; tail -n 20 "$f"; done
-      - name: Upload logs
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: product-logs-${{ github.run_id }}-${{ matrix.slot }}
-          path: .agent-logs/
-          if-no-files-found: ignore
-          # A dot-directory: without this, upload-artifact skips all of it.
-          include-hidden-files: true

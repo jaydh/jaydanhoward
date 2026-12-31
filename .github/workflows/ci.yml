@@ -14,7 +14,7 @@ env:
   # directory, and toolchain-file resolution depends on cwd.
   RUSTUP_TOOLCHAIN: stable
   # Uncapped, cargo starts a rustc per core and the shared runner node kills
-  # jobs with exit 137 (jaydh/circle#1132). scripts/lint-workflows.py enforces this.
+  # jobs with exit 137 (jaydh/circle#1132). jaydh/ci/workflow-lint enforces this.
   CARGO_BUILD_JOBS: "4"
   RUST_TEST_THREADS: "4"
 jobs:
@@ -31,23 +31,27 @@ jobs:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
       - uses: jaydh/ci/workflow-lint@cb228a55da21e3202d516883a0f20954702bc6d6 # v1.0.0
   loop-scripts:
-    # The agent loops' own tests (scripts/test-*.sh) and the workflow lint.
+  loop-scripts:
+    # The loop scripts live in jaydh/ci (tested there); this checks the repo's
+    # own part: .github/loop/config.sh parses, defines what the scripts need,
+    # and its measurements hook never fails.
     name: Loop Scripts
     runs-on: arc-runner-set-k8s
-    container: rust:1-trixie
-    timeout-minutes: 20
+    container: debian:trixie-slim
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
       - name: Tools
-        run: apt-get update -qq && apt-get install -y -qq jq python3 python3-yaml sudo >/dev/null
-      - name: Workflow lint
-        run: python3 scripts/lint-workflows.py
-      - name: Script tests
-        run: for t in scripts/test-*.sh; do [ "$t" = scripts/test-sandbox.sh ] && continue; echo "== $t"; bash "$t" || exit 1; done
-      # Needs root: it creates real users to prove model code can't reach the
-      # agent scripts' tokens, files or processes (jaydh/circle#1180).
-      - name: Sandbox test
-        run: SANDBOX_TEST_REQUIRED=1 scripts/test-sandbox.sh
+        run: apt-get update -qq && apt-get install -y -qq python3 >/dev/null
+      - name: Loop config
+        run: |
+          bash -n .github/loop/config.sh
+          bash -c '. .github/loop/config.sh
+            for v in LOOP_REPO LOOP_BOT LOOP_PRODUCT LOOP_DOC; do [ -n "${!v}" ] || { echo "$v unset"; exit 1; }; done
+            [ -f "$LOOP_DOC" ] || { echo "$LOOP_DOC missing"; exit 1; }
+            declare -F loop_checks loop_measurements >/dev/null
+            out=$(SITE_URL=http://127.0.0.1:9 loop_measurements); echo "$out"
+            [ "$out" = "- Lighthouse report unavailable" ]'
   ci-image:
     # Job container for the jobs below, with their toolchains (stable Rust +
     # clippy + wasm32, wasm-pack, cargo-audit, Node, Caddy, Playwright's

@@ -1,13 +1,14 @@
 # PRs touching these paths wait for the human's `human:approved` label after
-# the strict review (scripts/product.sh, human_hold). The files that enforce
-# the gate (so a PR can't remove it unreviewed), the ingest port's auth, and
-# migrations (they run on the production database at startup, and a bad one
-# can't be rolled back by reverting). Same glob syntax as protected-paths.
+# the strict review (the shared loop's product.sh, human_hold). The files that
+# set up the gate (so a PR can't remove it unreviewed: the loop scripts
+# themselves live in jaydh/ci, where agents can't push), the ingest port's
+# auth, and migrations (they run on the production database at startup, and a
+# bad one can't be rolled back by reverting). Same glob syntax as protected-paths.
 foster-server/src/ingest.rs
 foster-server/migrations/**
 .github/human-review-paths
+.github/protected-paths
+.github/loop/**
+.github/workflows/agent.yml
 .github/workflows/product.yml
-scripts/product.sh
-scripts/protected.py
-scripts/lib.sh
-scripts/sandbox-setup.sh
+.github/workflows/ops.yml

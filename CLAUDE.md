@@ -139,8 +139,8 @@ Flux CD. Postgres via CNPG in the `service` namespace
 - Read `docs/GOALS.md`. Every change serves one of its goals (performance, visual
   fidelity, more Rust) and says in the PR how the result was measured. No speculative
   features, sections or pages.
-- Before committing, all of these must pass (`checks` in `scripts/lib.sh`):
-  `python3 scripts/lint-workflows.py`, then in `foster-server/`:
+- Before committing, all of these must pass (`loop_checks` in `.github/loop/config.sh`):
+  in `foster-server/`:
   `cargo fmt --check && cargo clippy --all-targets --locked -- -D warnings && cargo test --locked`,
   then in `widgets/`:
   `cargo fmt --all --check && cargo clippy --workspace --all-targets --target wasm32-unknown-unknown --locked -- -D warnings`.
@@ -158,15 +158,15 @@ Flux CD. Postgres via CNPG in the `service` namespace
   never make abuse blocking (`visitor_review.rs`) easier to trigger.
 - Workflows run only on the homelab runners (`arc-runner-set-k8s`). Never use
   GitHub-hosted runners (`ubuntu-latest` and the like): they are billed. Every job needs
-  a `container:` (the runners reject jobs without one); `scripts/lint-workflows.py`
-  enforces this.
+  a `container:` (the runners reject jobs without one); CI's Workflow Lint
+  (`jaydh/ci/workflow-lint`) enforces this.
 - Paths in `.github/protected-paths` (CI, image build, dependencies, migrations, auth,
   abuse blocking, request middleware, agent tooling) get a strict review and are called
   out in the daily digest. Keep those changes small and well described.
 - PRs changing paths in `.github/human-review-paths` (migrations, ingest auth and the
   merge gate itself) wait for the human: they merge only after CI, review and the human's
   `human:approved` label. Never add or ask a script to add that label, and never weaken
-  the gate in `scripts/product.sh`. Keep such PRs small and don't mix them with unrelated
+  the gate (`.github/loop/`, the loop workflows, the gate files). Keep such PRs small and don't mix them with unrelated
   work.
 - At most 50 workable `agent:ready` issues are queued; further follow-ups are filed as
   `agent:backlog` and promoted as the queue drains. That is expected, not a failure.
@@ -175,28 +175,32 @@ Flux CD. Postgres via CNPG in the `service` namespace
 
 ## Autonomous workflow
 
-The loop scripts (`scripts/`, `.github/workflows/{agent,product,ops}.yml`) are ported
-from jaydh/circle; `#N` references in their comments are circle issues. The repo is
+The loop scripts are shared with jaydh/circle and live in jaydh/ci (`loop/scripts/`),
+pinned by commit in `.github/workflows/{agent,product,ops}.yml`; `#N` references in
+their comments are circle issues. Builders can't change them: a problem with the
+scripts themselves is filed `human: yes`. This repo's own part is
+`.github/loop/config.sh` (identity, `loop_checks`, prompt wording, the Lighthouse
+measurements). The repo is
 public, so the loops act only on issues and comments by the owner's account (which the
 loops also use): anyone else's never reach a model or count as work.
 
-An ops loop (`scripts/ops.sh`, every 2 hours) reviews the last 6 hours of Actions and
+An ops loop (`ops.sh`, every 2 hours) reviews the last 6 hours of Actions and
 agent activity and files `ops` issues for problems with the pipeline itself; builders
 fix them like any other issue.
 
-- **Builder** (`scripts/agent.sh`): one Claude worker, plus an Ollama worker for
+- **Builder** (`agent.sh`): one Claude worker, plus an Ollama worker for
   `risk:low` issues (if it fails, the issue gets `ollama-failed` and Claude takes it).
   It first revises its PRs labeled `changes-requested`, then implements `agent:ready`
   issues (oldest first; issues whose `Depends on #N` lines name open issues wait).
   While 15 or more agent PRs are open (`AGENT_MAX_OPEN_PRS`), it only revises.
-- **Product/review** (`scripts/product.sh`, Claude only): reviews each new PR commit
+- **Product/review** (`product.sh`, Claude only): reviews each new PR commit
   and either approves (`agent:approved`, merged once CI is green) or requests specific
   changes. Roughly hourly, and whenever nothing is ready, it grooms the backlog against
   `docs/GOALS.md` and the live Lighthouse report. Once a day it posts a digest on the
   pinned "Project status" issue; the human steers by commenting there.
 
 The loops run the model and `checks()` as a second user, `sandbox`, in its own clone
-(`scripts/lib.sh`, "Sandbox"; `scripts/sandbox-setup.sh`). Only commits and `.agent/`
+(jaydh/ci `loop/scripts/lib.sh`, "Sandbox"). Only commits and `.agent/`
 files come back. In the loop scripts, run anything that touches model-written content
 with `work`, never in the script's own repository.
 
