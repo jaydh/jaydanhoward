@@ -702,59 +702,86 @@ fn map_percent(lon: f64, lat: f64) -> (String, String) {
     )
 }
 
-fn ring_to_path(coords: &[Vec<f64>]) -> String {
-    let mut s = String::new();
-    for (i, c) in coords.iter().enumerate() {
-        let (x, y) = project(c[0], c[1]);
-        s.push_str(if i == 0 { "M" } else { "L" });
-        s.push_str(&format!("{x:.2},{y:.2} "));
+/// Map units (degrees) are snapped to this many steps per unit. The map is at
+/// most 600px wide for 360 units, so half a unit is under a CSS pixel.
+const STEPS_PER_UNIT: f64 = 2.0;
+/// Land colour. `<img>` SVGs don't inherit the page's `color`, so it is baked
+/// in; index.html sets the image's opacity per theme.
+const LAND_FILL: &str = "#64748b";
+
+/// Appends a coordinate given in steps as the shortest SVG number (`.5`, `-2`),
+/// with a separator only where the path syntax needs one.
+fn push_number(d: &mut String, steps: i32) {
+    let n = (f64::from(steps) / STEPS_PER_UNIT).to_string();
+    let n = match n.strip_prefix("-0.") {
+        Some(frac) => format!("-.{frac}"),
+        None => n
+            .strip_prefix('0')
+            .filter(|r| !r.is_empty())
+            .map_or(n.clone(), str::to_string),
+    };
+    if !n.starts_with('-') && d.ends_with(|c: char| c.is_ascii_digit()) {
+        d.push(' ');
     }
-    s.push('Z');
-    s
+    d.push_str(&n);
 }
 
-fn geometry_paths(geometry: &Value) -> Vec<String> {
-    let mut paths = Vec::new();
+/// Appends one GeoJSON ring as a closed subpath: an absolute start, then
+/// relative lines. Repeated points are dropped, as are rings left with no area.
+fn push_ring(d: &mut String, ring: &Value) {
+    let mut points: Vec<(i32, i32)> = ring
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| {
+            let (x, y) = project(p[0].as_f64()?, p[1].as_f64()?);
+            let snap = |v: f64| (v * STEPS_PER_UNIT).round() as i32;
+            Some((snap(x), snap(y)))
+        })
+        .collect();
+    points.dedup();
+    // GeoJSON repeats the first point at the end; `z` closes the path already.
+    if points.len() > 1 && points.first() == points.last() {
+        points.pop();
+    }
+    if points.len() < 3 {
+        return;
+    }
+
+    let (mut x, mut y) = points[0];
+    d.push('M');
+    push_number(d, x);
+    push_number(d, y);
+    d.push('l');
+    for &(nx, ny) in &points[1..] {
+        push_number(d, nx - x);
+        push_number(d, ny - y);
+        (x, y) = (nx, ny);
+    }
+    d.push('z');
+}
+
+fn push_geometry(d: &mut String, geometry: &Value) {
+    let coordinates = geometry["coordinates"].as_array().into_iter().flatten();
     match geometry["type"].as_str() {
-        Some("Polygon") => {
-            if let Some(rings) = geometry["coordinates"].as_array() {
-                for ring in rings {
-                    if let Some(coords) = ring.as_array() {
-                        let pts: Vec<Vec<f64>> = coords
-                            .iter()
-                            .filter_map(|p| {
-                                p.as_array()
-                                    .map(|a| a.iter().filter_map(|v| v.as_f64()).collect())
-                            })
-                            .collect();
-                        paths.push(ring_to_path(&pts));
-                    }
-                }
-            }
-        }
-        Some("MultiPolygon") => {
-            if let Some(polys) = geometry["coordinates"].as_array() {
-                for poly in polys {
-                    if let Some(rings) = poly.as_array() {
-                        for ring in rings {
-                            if let Some(coords) = ring.as_array() {
-                                let pts: Vec<Vec<f64>> = coords
-                                    .iter()
-                                    .filter_map(|p| {
-                                        p.as_array()
-                                            .map(|a| a.iter().filter_map(|v| v.as_f64()).collect())
-                                    })
-                                    .collect();
-                                paths.push(ring_to_path(&pts));
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        Some("Polygon") => coordinates.for_each(|ring| push_ring(d, ring)),
+        Some("MultiPolygon") => coordinates
+            .filter_map(Value::as_array)
+            .flatten()
+            .for_each(|ring| push_ring(d, ring)),
         _ => {}
     }
-    paths
+}
+
+/// Renders a GeoJSON `FeatureCollection` as the map's single land path.
+fn world_map_svg(geojson: &Value) -> String {
+    let mut d = String::new();
+    for feature in geojson["features"].as_array().into_iter().flatten() {
+        push_geometry(&mut d, &feature["geometry"]);
+    }
+    format!(
+        r#"<svg viewBox="0 0 360 180" xmlns="http://www.w3.org/2000/svg"><path d="{d}" fill="{LAND_FILL}"/></svg>"#
+    )
 }
 
 fn fallback_svg() -> String {
@@ -770,19 +797,7 @@ pub async fn fetch_world_map_svg(client: &reqwest::Client) -> String {
         Err(_) => return fallback_svg(),
     };
 
-    let mut all_paths = String::new();
-    if let Some(features) = geojson["features"].as_array() {
-        for feature in features {
-            for path in geometry_paths(&feature["geometry"]) {
-                all_paths.push_str(&path);
-                all_paths.push(' ');
-            }
-        }
-    }
-
-    format!(
-        r#"<svg viewBox="0 0 360 180" xmlns="http://www.w3.org/2000/svg"><path d="{all_paths}" fill="currentColor" /></svg>"#
-    )
+    world_map_svg(&geojson)
 }
 
 #[cfg(test)]
@@ -797,6 +812,35 @@ mod tests {
             map_percent(180.0, -90.0),
             ("100.00%".into(), "100.00%".into())
         );
+    }
+
+    fn map_fixture() -> Value {
+        json!({ "features": [
+            { "geometry": { "type": "Polygon", "coordinates": [[
+                // The second point snaps onto the first.
+                [-180.0, 90.0], [-179.9, 89.9], [-170.26, 90.0],
+                [-170.26, 80.2], [-180.0, 90.0]
+            ]] } },
+            { "geometry": { "type": "MultiPolygon", "coordinates": [
+                [[[0.0, 0.0], [-0.5, 0.0], [-0.5, -0.5], [0.0, 0.0]]],
+                // Too small to have any area once snapped.
+                [[[10.0, 10.0], [10.1, 10.0], [10.1, 10.1], [10.0, 10.0]]]
+            ] } }
+        ] })
+    }
+
+    #[test]
+    fn world_map_has_explicit_fill() {
+        let svg = world_map_svg(&map_fixture());
+        assert!(svg.contains(r##"fill="#64748b""##));
+        assert!(!svg.contains("currentColor"));
+    }
+
+    #[test]
+    fn world_map_coordinates_are_snapped_and_deduplicated() {
+        let svg = world_map_svg(&map_fixture());
+        let d = svg.split(r#"d=""#).nth(1).and_then(|s| s.split('"').next());
+        assert_eq!(d, Some("M0 0l9.5 0 0 10zM180 90l-.5 0 0 .5z"));
     }
 
     #[test]
