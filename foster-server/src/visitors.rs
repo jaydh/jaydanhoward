@@ -11,7 +11,7 @@ use axum::response::Response;
 use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sqlx::{FromRow, PgPool, Row};
+use sqlx::{AssertSqlSafe, FromRow, PgPool, Row};
 use std::collections::HashSet;
 use std::net::IpAddr;
 use std::sync::Arc;
@@ -427,13 +427,21 @@ async fn prune_old_visits(pool: PgPool) {
 
 const WINDOW: &str = "visited_at > NOW() - INTERVAL '30 days'";
 
+// The dynamic SQL in this file (scalar, ranked, map_points, recent visits) is
+// assembled only from the constants here and column expressions written in
+// this file, never from request or visitor data, so it is marked safe for
+// sqlx's injection check (AssertSqlSafe). Keep it that way: bind any value.
+
 async fn scalar(pool: &PgPool, sql: &str) -> i64 {
-    sqlx::query_scalar(sql).fetch_one(pool).await.unwrap_or(0)
+    sqlx::query_scalar(AssertSqlSafe(sql.to_owned()))
+        .fetch_one(pool)
+        .await
+        .unwrap_or(0)
 }
 
 /// Rows of `label`, `reqs`, `ips` → `[{label, reqs, ips}]`.
 async fn ranked(pool: &PgPool, sql: &str) -> Vec<Value> {
-    sqlx::query(sql)
+    sqlx::query(AssertSqlSafe(sql.to_owned()))
         .fetch_all(pool)
         .await
         .unwrap_or_default()
@@ -470,12 +478,12 @@ async fn ranked_by(
 
 /// Map dots for one class, rounded to 0.1° so nearby visits share a dot.
 async fn map_points(pool: &PgPool, class: &str) -> Vec<Value> {
-    sqlx::query(&format!(
+    sqlx::query(AssertSqlSafe(format!(
         "SELECT ROUND(lat::numeric, 1)::float8 as lat, ROUND(lon::numeric, 1)::float8 as lon
          FROM visitors
          WHERE {class} AND {WINDOW} AND lat IS NOT NULL AND lon IS NOT NULL
          GROUP BY ROUND(lat::numeric, 1), ROUND(lon::numeric, 1) LIMIT 500"
-    ))
+    )))
     .fetch_all(pool)
     .await
     .unwrap_or_default()
@@ -554,13 +562,13 @@ pub fn fetch_visitor_stats(pool: &PgPool) -> Value {
             let top_probes = ranked_by(pool, "status = 404", "path", "", "reqs").await;
             let bot_networks = ranked_by(pool, BOTS, isp, "", "reqs").await;
 
-            let recent_rows = sqlx::query(&format!(
+            let recent_rows = sqlx::query(AssertSqlSafe(format!(
                 "SELECT country, city, path, visited_at FROM (
                      SELECT DISTINCT ON (ip) country, city, path, visited_at
                      FROM visitors WHERE {PEOPLE} AND {WINDOW}
                      ORDER BY ip, visited_at DESC
                  ) deduped ORDER BY visited_at DESC LIMIT 20"
-            ))
+            )))
             .fetch_all(pool)
             .await
             .unwrap_or_default();
