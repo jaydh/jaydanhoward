@@ -39,10 +39,10 @@ loop_checks() {
     && CARGO_BUILD_JOBS=$jobs cargo clippy --workspace --all-targets --target wasm32-unknown-unknown --locked -- -D warnings)
 }
 
-# The live site's latest Lighthouse report, summarized, for grooming and the
-# digest. The parser is read now, from main. Never fails.
-SITE_METRICS_PY=$(<"$(dirname "${BASH_SOURCE[0]}")/site-metrics.py")
+# The live site's latest Lighthouse report, summarized by the site itself
+# (foster-server/src/lighthouse.rs, GET /lighthouse-summary.txt), for grooming
+# and the digest. Never fails.
 loop_measurements() {
-  curl -fsS -m 20 "${SITE_URL:-https://jaydanhoward.com}/lighthouse.html" 2>/dev/null \
-    | python3 -I -c "$SITE_METRICS_PY" 2>/dev/null || echo "- Lighthouse report unavailable"
+  curl -fsS -m 20 "${SITE_URL:-https://jaydanhoward.com}/lighthouse-summary.txt" 2>/dev/null \
+    || echo "- Lighthouse report unavailable"
 }
