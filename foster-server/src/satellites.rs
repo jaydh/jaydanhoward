@@ -38,6 +38,22 @@ const STEPS: usize = 288;
 const STEP_MS: f64 = STEP_MINUTES * 60_000.0;
 const TLE_TTL: Duration = Duration::from_secs(6 * 3600);
 const TICK: Duration = Duration::from_millis(1000);
+/// Default playback: 4 five-minute steps a second = 20 sim-minutes a second,
+/// a day in 72s. A low orbit moves ~76 degrees a step, so the widget's
+/// along-the-orbit interpolation between samples stays on the right side.
+pub const DEFAULT_STEPS: u32 = 4;
+/// Fastest speed: 40 sim-minutes a second, ~150 degrees of a low orbit per
+/// sample (interpolation goes wrong past 180).
+pub const MAX_STEPS: u32 = 8;
+
+/// The grid index every replica shows at `now_ms`: a pure function of the
+/// wall clock, so polls that land on different replicas (the endpoint is
+/// no-store, round-robined across 3 pods) see the same moment instead of
+/// each pod's own phase, which made the globe jump back and forth.
+fn shared_index(now_ms: f64, steps: u32) -> usize {
+    let ticks = (now_ms / TICK.as_millis() as f64).floor().max(0.0) as u64;
+    (ticks.wrapping_mul(u64::from(steps.max(1))) % STEPS as u64) as usize
+}
 
 // Astranis satellites (same NORAD IDs and rationale as the real
 // satellite_renderer.rs/satellite_tracker.rs) are flagged here; the widget
@@ -164,11 +180,9 @@ fn build_cache_from_tles(tles: Vec<(String, String)>, fetched_at: DateTime<Utc>)
         .filter_map(|(l1, l2)| RealSat::from_tle(l1, l2))
         .collect();
 
-    let now_ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_millis() as f64;
-    let start_time = now_ms - 24.0 * 60.0 * 60.0 * 1000.0;
+    // Anchored on the fetch time stored with the TLEs in Postgres, which
+    // every replica shares, rather than on this pod's build time.
+    let start_time = fetched_at.timestamp_millis() as f64 - 24.0 * 60.0 * 60.0 * 1000.0;
     let time_points: Vec<f64> = (0..STEPS)
         .map(|i| start_time + i as f64 * STEP_MS)
         .collect();
@@ -256,9 +270,7 @@ impl SatellitesRuntime {
     pub fn new() -> Self {
         Self {
             running: Arc::new(AtomicBool::new(true)),
-            // 12 steps/tick * 5 sim-min/step @ 1 tick/sec = 1 sim-hour/sec,
-            // matching the real site's default ("1.0h/s" shown pre-hydration).
-            steps_per_tick: Arc::new(AtomicU32::new(12)),
+            steps_per_tick: Arc::new(AtomicU32::new(DEFAULT_STEPS)),
             snapshot: Arc::new(RwLock::new(satellite_wire::encode(0.0, &[]).into())),
         }
     }
@@ -341,8 +353,9 @@ pub fn spawn_background_loop(runtime: Arc<SatellitesRuntime>, pool: Option<PgPoo
             }
 
             if runtime.running.load(Ordering::Relaxed) && !cache.time_points.is_empty() {
-                let steps = runtime.steps_per_tick.load(Ordering::Relaxed).max(1) as usize;
-                index = (index + steps) % cache.time_points.len();
+                let steps = runtime.steps_per_tick.load(Ordering::Relaxed);
+                index = shared_index(Utc::now().timestamp_millis() as f64, steps)
+                    % cache.time_points.len();
             }
 
             let time_ms = cache.time_points.get(index).copied().unwrap_or(0.0);
@@ -440,6 +453,18 @@ mod tests {
         assert_eq!(decode(b""), None);
         let bad_band = satellite_wire::encode(0.0, &[sat([1.0; 3], 6, false)]);
         assert_eq!(decode(&bad_band), None);
+    }
+
+    #[test]
+    fn shared_index_is_the_same_on_every_replica() {
+        let t = 1_798_675_200_000.0;
+        // Replicas tick at different points within a second: same index.
+        assert_eq!(shared_index(t + 10.0, 4), shared_index(t + 990.0, 4));
+        // One second later it advances by the step count, wrapping the grid.
+        let a = shared_index(t, 4);
+        assert_eq!(shared_index(t + 1000.0, 4), (a + 4) % STEPS);
+        assert!(shared_index(t, MAX_STEPS) < STEPS);
+        assert_eq!(shared_index(-5.0, 4), 0);
     }
 
     #[test]
