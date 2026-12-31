@@ -28,7 +28,7 @@ jobs:
     container: debian:trixie-slim
     steps:
       - run: apt-get update -qq && apt-get install -y -qq git python3 python3-yaml >/dev/null
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: jaydh/ci/workflow-lint@ccae47e5e27ef5ee6344ced2d1c71efef89314ce # v1.2.0
   loop-scripts:
     # The loop scripts live in jaydh/ci (tested there); this checks the repo's
@@ -39,7 +39,7 @@ jobs:
     container: debian:trixie-slim
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Tools
         run: apt-get update -qq && apt-get install -y -qq python3 >/dev/null
       - name: Loop config
@@ -64,7 +64,7 @@ jobs:
       tag: ${{ steps.tag.outputs.tag }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Compute tag
         id: tag
         run: |
@@ -89,7 +89,7 @@ jobs:
     container: ${{ vars.HARBOR_HOST }}/library/jaydanhoward-ci:${{ needs.ci-image.outputs.tag }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Run security audit
         working-directory: foster-server
         run: cargo audit --ignore RUSTSEC-2026-0459
@@ -101,7 +101,7 @@ jobs:
     container: ${{ vars.HARBOR_HOST }}/library/jaydanhoward-ci:${{ needs.ci-image.outputs.tag }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Clippy
         working-directory: foster-server
         run: cargo clippy --all-targets
@@ -128,7 +128,7 @@ jobs:
           --health-retries 10
     steps:
       - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Build foster-client WASM
         # foster-client (the WASM runtime) isn't published — it's a path-dependency
         # workspace member in the foster repo, so check out the same rev
@@ -247,7 +247,7 @@ jobs:
     needs: [clippy, security-audit, integration-test]
     steps:
       - name: Checkout repository
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Download WASM bundle
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -281,7 +281,7 @@ jobs:
     needs: [security-audit]
     steps:
       - name: Checkout repository
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Compute tag
         id: tag
         run: |
@@ -312,7 +312,7 @@ jobs:
     container: ${{ vars.RUNNER_IMAGE_URL }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Compute tag
         id: tag
         run: |
