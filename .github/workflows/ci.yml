@@ -6,7 +6,12 @@ on:
     branches: ["main"]
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  # PRs: a new push supersedes the old run. main: let the running build
+  # finish (it pushes the image that deploys); later pushes wait, and
+  # GitHub keeps only the newest waiting run. Cancelling on main meant a
+  # busy agent loop merging every ~15 min never finished a build, so
+  # nothing deployed for hours.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 env:
   CARGO_TERM_COLOR: always
   # Pin stable everywhere rather than relying on rustup finding
