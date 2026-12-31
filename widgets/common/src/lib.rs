@@ -1,5 +1,5 @@
 //! Shared plumbing for the WebGL widgets: DOM lookup, event listeners, the
-//! animation loop, visibility, shader compilation, and canvas pan/zoom.
+//! animation loop, visibility, canvas sizing, shader compilation, and canvas pan/zoom.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -127,6 +127,39 @@ pub fn on_visibility(el: &Element, mut f: impl FnMut(bool) + 'static) {
         .unwrap()
         .observe(el);
     cb.forget();
+}
+
+/// Above 2x the extra pixels are hard to see and cost frame time on phones.
+const MAX_DPR: f64 = 2.0;
+
+pub struct CanvasSize {
+    /// Backing store size, for `viewport`.
+    pub width: i32,
+    pub height: i32,
+    /// Backing pixels per CSS pixel: multiply point and line sizes by this.
+    pub scale: f32,
+    /// The backing store changed, which also cleared it.
+    pub resized: bool,
+}
+
+/// Size the backing store to the canvas's CSS size times `devicePixelRatio`.
+/// Call before each draw: that covers resize, rotation and DPR changes (which
+/// don't all fire a resize event). The CSS must set the canvas's size.
+pub fn fit_canvas(canvas: &HtmlCanvasElement) -> CanvasSize {
+    let scale = window().device_pixel_ratio().min(MAX_DPR);
+    let px = |css: i32| (f64::from(css.max(1)) * scale).round().max(1.0) as u32;
+    let (width, height) = (px(canvas.client_width()), px(canvas.client_height()));
+    let resized = canvas.width() != width || canvas.height() != height;
+    if resized {
+        canvas.set_width(width);
+        canvas.set_height(height);
+    }
+    CanvasSize {
+        width: width as i32,
+        height: height as i32,
+        scale: scale as f32,
+        resized,
+    }
 }
 
 /// Whether the site's dark theme is on (the `dark` class on `<html>`).

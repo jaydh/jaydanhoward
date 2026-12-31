@@ -448,8 +448,6 @@ impl State {
             p.fps = 0;
             p.center.set(center);
             if p.renderer.is_none() {
-                p.canvas.set_width(p.canvas.client_width().max(1) as u32);
-                p.canvas.set_height(p.canvas.client_height().max(1) as u32);
                 match PathRenderer::new(&p.canvas) {
                     Ok(r) => p.renderer = Some(r),
                     Err(e) => {
@@ -690,18 +688,18 @@ pub fn mount(root: Element) {
                 }
             }
 
-            let (cw, ch) = (
-                p.canvas.client_width().max(1),
-                p.canvas.client_height().max(1),
-            );
-            let resized = p.canvas.width() != cw as u32 || p.canvas.height() != ch as u32;
-            if resized {
-                p.canvas.set_width(cw as u32);
-                p.canvas.set_height(ch as u32);
-            }
-            if stepped || resized || dirty {
+            let size = fit_canvas(&p.canvas);
+            if stepped || size.resized || dirty {
                 renderer.upload(&run.state);
-                renderer.draw(cw, ch, dark, run.start, run.end, z, p.center.get());
+                renderer.draw(
+                    size.width,
+                    size.height,
+                    dark,
+                    run.start,
+                    run.end,
+                    z,
+                    p.center.get(),
+                );
             }
             if fps_window {
                 p.fps = p.frame_count;
