@@ -57,11 +57,13 @@
       --border: #e5e7eb;
       --text: #1e1e1e;
       --text-light: #555555;
-      /* Coral accent; this shade is 5.1:1 on white (WCAG AA needs 4.5:1).
-         Dark mode keeps its own, lighter coral below. */
-      --accent: #c2410c;
-      --pill: #f4f4f5;
-      --pill-active: #e4e4e7;
+      /* Telemetry teal; this shade is 5.5:1 on white (WCAG AA needs 4.5:1).
+         Dark mode keeps its own, brighter teal below. */
+      --accent: #0f766e;
+      --pill: #f1f5f4;
+      --pill-active: #e2ebe9;
+      --grid-dot: rgba(15, 30, 40, 0.07);
+      --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
     }
 
     body { font-family: 'IBM Plex Sans', 'IBM Plex Sans Fallback', -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; line-height: 1.6; }
@@ -80,12 +82,12 @@
        bug in production; this covers every current and future fx-if. */
     [fx-if] { display: none; }
 
-    /* Near-black, with gray body text and a coral accent (#ff7b6b is
-       7.6:1 on the page background, #a3a3a3 is 8.4:1). */
+    /* Blue-black console with a teal telemetry accent (#5eead4 is 13:1 on
+       the page background, body text #9aa5ae is 7.9:1). */
     html.dark .page {
-      --surface: #0e0e0e; --bg: #080808; --border: #222222;
-      --text: #f2f2f2; --text-light: #a3a3a3; --accent: #ff7b6b;
-      --pill: #121212; --pill-active: #1f1f1f;
+      --surface: #0c1013; --bg: #07090b; --border: #1c242a;
+      --text: #e8edf1; --text-light: #9aa5ae; --accent: #5eead4;
+      --pill: #0f1519; --pill-active: #13202a; --grid-dot: rgba(160, 220, 230, 0.06);
     }
 
     nav {
@@ -376,85 +378,108 @@
     .pf-panel canvas:active { cursor: grabbing; }
     .pf-meta { font-size: 0.75rem; color: var(--text-light); font-family: ui-monospace, monospace; min-height: 1.1rem; }
     .pf-rank { color: var(--accent); font-weight: 600; }
-    /* ---- Layout and type: left sidebar on wide screens, a large greeting,
-       uppercase section titles, rounded cards and pill buttons. ---- */
-    body { background: #080808; }
+    /* ---- Identity: a mission-console look. Numbered sections with
+       monospace labels, a slim nav rail with an orbit mark and a UTC clock,
+       a teal telemetry accent, and a faint dot grid behind the page. ---- */
+    body { background: var(--bg, #07090b); }
     html:not(.dark) body { background: #ffffff; }
-    .logo { display: inline-flex; align-items: center; gap: 0.75rem; letter-spacing: -0.01em; }
+    .page {
+      counter-reset: sec;
+      background-image: radial-gradient(circle at 1px 1px, var(--grid-dot) 1px, transparent 0);
+      background-size: 22px 22px;
+    }
+    .logo { display: inline-flex; align-items: center; gap: 0.7rem; letter-spacing: -0.01em; }
     .logo:hover { text-decoration: none; }
-    .monogram {
-      display: inline-grid; place-items: center; width: 2.25rem; height: 2.25rem; border-radius: 0.6rem;
-      background: var(--pill-active); color: var(--text); font-weight: 700; font-size: 0.9rem; letter-spacing: 0.02em;
-    }
+    .orbit-mark { width: 2rem; height: 2rem; flex: none; fill: none; stroke: var(--text); stroke-width: 1.4; }
+    .orbit-mark circle:first-child { fill: var(--text); stroke: none; }
+    .orbit-mark .sat { fill: var(--accent); stroke: none; }
+    .utc-clock { font-family: var(--mono); font-size: 0.75rem; color: var(--text-light); letter-spacing: 0.04em; padding: 0 0.5rem; }
     .nav-foot { display: flex; align-items: center; gap: 0.25rem; }
-    .nav-foot .icon-btn { font-size: 0.95rem; }
-    .nav-links a { border-radius: 0.6rem; }
-    .nav-links a:hover { color: var(--text); background: var(--pill); text-decoration: none; }
-    .nav-links a.active { color: var(--text); background: var(--pill-active); }
-    .nav-links a.active::after { display: none; }
-    button.icon-btn { border-radius: 0.6rem; }
-    button.icon-btn:hover { color: var(--text); background: var(--pill); }
-
-    h1 {
-      font-size: 1.6rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em;
-      color: var(--text);
+    .nav-foot .icon-btn { font-size: 0.9rem; }
+    .nav-links { counter-reset: nav; }
+    .nav-links a { counter-increment: nav; }
+    .nav-links a::before {
+      content: counter(nav, decimal-leading-zero); font-family: var(--mono); font-size: 0.7rem;
+      color: var(--text-light); margin-right: 0.6rem; letter-spacing: 0.05em;
     }
-    h2 { font-weight: 600; border-top-color: var(--border); }
+    .nav-links a:hover { color: var(--text); text-decoration: none; }
+    .nav-links a.active { color: var(--accent); font-weight: 500; }
+    .nav-links a.active::before { color: var(--accent); }
+    button.icon-btn { border-radius: 0.4rem; }
+    button.icon-btn:hover { color: var(--accent); }
+
+    /* Section titles: "02 //" in mono above a plain sentence-case heading. */
+    main > h1, main > .narrow > h1 { counter-increment: sec; }
+    h1 { font-size: 1.75rem; font-weight: 600; letter-spacing: -0.01em; color: var(--text); }
+    main > h1::before, main > .narrow > h1::before {
+      content: counter(sec, decimal-leading-zero) " //"; display: block; margin-bottom: 0.5rem;
+      font: 500 0.75rem/1 var(--mono); letter-spacing: 0.12em; color: var(--accent);
+    }
+    h2 { font-weight: 600; font-size: 1.15rem; }
     p { line-height: 1.75; }
-    p a { text-decoration: none; }
-    p a:hover { text-decoration: underline; }
-    /* Accent links in running text still need a non-color cue (WCAG
-       link-in-text-block): a thin underline in the accent's tint. */
-    p a { border-bottom: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); }
+    p a { text-decoration: none; border-bottom: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); }
+    p a:hover { text-decoration: none; border-bottom-color: var(--accent); }
 
-    .hero h1 {
-      font-size: clamp(2.4rem, 6vw, 4rem); line-height: 1.1; text-transform: none;
-      letter-spacing: -0.02em; margin-bottom: 1.75rem;
-    }
+    .hero h1 { font-size: clamp(2.4rem, 6vw, 3.75rem); line-height: 1.05; letter-spacing: -0.03em; margin-bottom: 1.75rem; }
     .hero p { font-size: 1.1rem; }
     #about { padding-top: 6rem; }
     #about .narrow { margin: 0; }
 
-    /* Cards and buttons */
-    .cluster-card, .life-box, .pf-box, #visitors-widget, #lighthouse-widget, #request-trace-container {
-      border-radius: 1rem;
-    }
+    /* Cards and buttons: squarer corners, hairline borders. */
+    .cluster-card, .life-box, .pf-box, #visitors-widget, #lighthouse-widget, #request-trace-container { border-radius: 0.5rem; }
     main button:not(.life-icon-btn):not(.icon-btn) {
-      border-radius: 999px; border: 1px solid var(--border); background: transparent; color: var(--text);
-      padding: 0.5rem 1.1rem; font: inherit; cursor: pointer;
-      transition: border-color 0.15s, background 0.15s;
+      border-radius: 0.4rem; border: 1px solid var(--border); background: var(--surface); color: var(--text);
+      padding: 0.45rem 1rem; font: 500 0.85rem var(--mono); letter-spacing: 0.02em; cursor: pointer;
+      transition: border-color 0.15s, color 0.15s;
     }
-    main button:not(.life-icon-btn):not(.icon-btn):hover:not(:disabled) {
-      border-color: var(--text-light); background: var(--pill);
-    }
+    main button:not(.life-icon-btn):not(.icon-btn):hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
     main button:disabled { opacity: 0.5; cursor: default; }
-    footer { border-top: none; }
+    footer { border-top: none; font-family: var(--mono); font-size: 0.75rem; }
 
-    /* Wide screens: the nav is a fixed left sidebar. */
+    /* Photography: a strip that drifts along on its own (see the script at
+       the end); scroll or swipe it, or use the arrows. */
+    .photo-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
+    .photo-head p { margin: 0; }
+    .photo-nav { display: flex; gap: 0.5rem; }
+    .photo-strip {
+      display: flex; gap: 1rem; overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none;
+      margin-top: 1.5rem; padding-bottom: 0.25rem; overscroll-behavior-x: contain;
+    }
+    .photo-strip::-webkit-scrollbar { display: none; }
+    .photo-strip .photo-tile {
+      flex: 0 0 auto; height: clamp(15rem, 42vh, 26rem); min-width: 10rem; aspect-ratio: auto;
+      border-radius: 0.4rem; scroll-snap-align: start;
+    }
+    .photo-strip .photo-tile:hover { transform: none; box-shadow: none; }
+    .photo-strip .photo-thumb { width: auto; height: 100%; transition: transform 0.4s; }
+    .photo-strip .photo-tile:hover .photo-thumb { transform: scale(1.03); }
+
+    /* Wide screens: the nav is a slim fixed rail on the left. */
     @media (min-width: 1024px) {
-      .page { padding-left: 17rem; }
+      .page { padding-left: 15rem; }
       nav {
-        position: fixed; top: 0; left: 0; bottom: 0; width: 17rem; padding: 2.5rem 1.25rem;
-        border-bottom: none; border-right: 1px solid var(--border); background: var(--bg);
-        overflow-y: auto;
+        position: fixed; top: 0; left: 0; bottom: 0; width: 15rem; padding: 2.25rem 1.5rem;
+        border-bottom: none; border-right: 1px solid var(--border); background: var(--bg); overflow-y: auto;
       }
-      .nav-inner { flex-direction: column; align-items: stretch; height: 100%; gap: 2.5rem; max-width: none; }
-      .logo { font-size: 1.05rem; padding: 0 0.5rem; }
-      .monogram { width: 3rem; height: 3rem; font-size: 1.1rem; border-radius: 0.8rem; }
-      .nav-links { flex-direction: column; align-items: stretch; margin-left: 0; gap: 0.4rem; flex-wrap: nowrap; }
-      .nav-links a { padding: 0.7rem 1rem; background: var(--pill); }
-      .nav-foot { margin-top: auto; flex-wrap: wrap; }
+      .nav-inner { flex-direction: column; align-items: stretch; height: 100%; gap: 2.75rem; max-width: none; }
+      .logo { font-size: 1rem; }
+      .nav-links { flex-direction: column; align-items: stretch; margin-left: 0; gap: 0.1rem; flex-wrap: nowrap; }
+      .nav-links a { padding: 0.45rem 0 0.45rem 0.9rem; border-left: 1px solid var(--border); }
+      .nav-links a.active { border-left: 2px solid var(--accent); padding-left: calc(0.9rem - 1px); }
+      .nav-foot { margin-top: auto; flex-wrap: wrap; gap: 0.25rem; }
+      .utc-clock { width: 100%; padding-bottom: 0.25rem; }
       .contact-menu { top: auto; bottom: 100%; left: 0; right: auto; margin: 0 0 0.5rem; }
-      main { padding-left: 3.5rem; padding-right: 3.5rem; }
+      main { padding-left: 4rem; padding-right: 4rem; }
     }
     /* Narrow screens: a compact top bar whose links scroll sideways. */
     @media (max-width: 1023.98px) {
       nav { padding: 0.75rem 1rem; }
       .nav-inner { flex-wrap: wrap; gap: 0.5rem 1rem; }
       .nav-links { order: 3; width: 100%; margin-left: 0; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-      .nav-links a { white-space: nowrap; padding: 0.4rem 0.8rem; }
+      .nav-links a { white-space: nowrap; padding: 0.4rem 0.8rem 0.4rem 0; }
+      .nav-links a.active::after { left: 0; right: 0.8rem; }
       .nav-foot { margin-left: auto; }
-      .monogram { width: 2rem; height: 2rem; }
+      .utc-clock { display: none; }
       main { padding-top: 3.5rem; padding-bottom: 3.5rem; }
     }
   </style>
@@ -464,7 +489,7 @@
 <div class="page" fx-machine="spy">
   <nav>
     <div class="nav-inner">
-      <a href="#about" class="logo"><span class="monogram" aria-hidden="true">JH</span><span>Jay Dan Howard</span></a>
+      <a href="#about" class="logo"><svg class="orbit-mark" viewBox="0 0 32 32" aria-hidden="true"><circle cx="16" cy="16" r="4.5"/><ellipse cx="16" cy="16" rx="14" ry="6.5" transform="rotate(-28 16 16)"/><circle class="sat" cx="28" cy="10.5" r="2"/></svg><span>Jay Dan Howard</span></a>
       <div class="nav-links" id="scroll-spy-links">
         <a href="#about" fx-class="about:active">About</a>
         <a href="#trace" fx-class="trace:active">Request Trace</a>
@@ -475,6 +500,7 @@
         <a href="#photography" fx-class="photography:active">Photography</a>
       </div>
       <div class="nav-foot">
+        <span class="utc-clock" id="utc-clock" title="Coordinated Universal Time">--:--:-- UTC</span>
         <button class="icon-btn" id="theme-toggle" fx-on="click->theme:toggle" aria-label="Toggle dark mode">
           <span class="theme-icon-moon">&#9789;</span>
           <span class="theme-icon-sun">&#9788;</span>
@@ -494,7 +520,7 @@
 
   <main id="about" fx-on="enter->about">
     <div class="narrow hero">
-      <h1>Hey, I'm Jay</h1>
+      <h1>Jay Dan Howard</h1>
       <p>
         You're on some old computers and Raspberry Pis in my closet. This site runs on a self-hosted
         <a href="https://kubernetes.io/" target="_blank" rel="noreferrer">Kubernetes</a> cluster —
@@ -1083,9 +1109,15 @@
 
   <main id="photography" fx-on="enter->photography">
     <h1>Photography</h1>
-    <p>Served from my homelab cluster.</p>
+    <div class="photo-head">
+      <p>Served from my homelab cluster.</p>
+      <div class="photo-nav">
+        <button id="photo-prev" aria-label="Previous photos">&#8592;</button>
+        <button id="photo-next" aria-label="Next photos">&#8594;</button>
+      </div>
+    </div>
     <div fx-machine="photography">
-      <div class="photo-grid" fx-for="photos">
+      <div class="photo-grid photo-strip" id="photo-strip" fx-for="photos">
         <div class="photo-tile" fx-on="click->open">
           <img class="photo-thumb" alt="" loading="lazy" decoding="async" fx-bind-attr="src=item:thumb_url alt=item:name" />
           <div class="photo-tile-overlay">
@@ -1137,6 +1169,48 @@
   // bundle's content hash), so a deploy never pairs a cached old glue file
   // with the new .wasm.
   init({ module_or_path: '/pkg/foster_client_bg.wasm?v=__PKG_V__' });
+</script>
+<script>
+  // UTC clock in the nav, and the Photography strip's slow drift: it
+  // advances one photo every few seconds while on screen, wraps at the end,
+  // and holds still while hovered, focused, touched, hidden, with the photo
+  // viewer open, or when the visitor prefers reduced motion.
+  (function () {
+    var clock = document.getElementById('utc-clock');
+    if (clock) {
+      var tick = function () { clock.textContent = new Date().toISOString().slice(11, 19) + ' UTC'; };
+      tick(); setInterval(tick, 1000);
+    }
+    var strip = document.getElementById('photo-strip');
+    if (!strip) return;
+    var reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
+    var held = false, visible = false, lastManual = 0;
+    var step = function (dir) {
+      var tiles = strip.children, x = strip.scrollLeft, target = null;
+      if (!tiles.length) return;
+      if (dir > 0) {
+        for (var i = 0; i < tiles.length; i++) if (tiles[i].offsetLeft - strip.offsetLeft > x + 4) { target = tiles[i]; break; }
+        if (!target || x + strip.clientWidth >= strip.scrollWidth - 4) { strip.scrollTo({ left: 0, behavior: 'smooth' }); return; }
+      } else {
+        for (var k = tiles.length - 1; k >= 0; k--) if (tiles[k].offsetLeft - strip.offsetLeft < x - 4) { target = tiles[k]; break; }
+        if (!target) { strip.scrollTo({ left: strip.scrollWidth, behavior: 'smooth' }); return; }
+      }
+      strip.scrollTo({ left: target.offsetLeft - strip.offsetLeft, behavior: 'smooth' });
+    };
+    ['mouseenter', 'focusin', 'touchstart'].forEach(function (e) { strip.addEventListener(e, function () { held = true; }, { passive: true }); });
+    ['mouseleave', 'focusout', 'touchend'].forEach(function (e) { strip.addEventListener(e, function () { held = false; lastManual = Date.now(); }, { passive: true }); });
+    var manual = function (dir) { lastManual = Date.now(); step(dir); };
+    var prev = document.getElementById('photo-prev'), next = document.getElementById('photo-next');
+    if (prev) prev.addEventListener('click', function () { manual(-1); });
+    if (next) next.addEventListener('click', function () { manual(1); });
+    new IntersectionObserver(function (es) { visible = es[0].isIntersecting; }, { threshold: 0.3 }).observe(strip);
+    setInterval(function () {
+      if (!visible || held || document.hidden || reduce.matches) return;
+      if (Date.now() - lastManual < 8000) return;
+      if (document.querySelector('.lightbox') && document.querySelector('.lightbox').offsetParent) return;
+      step(1);
+    }, 3500);
+  })();
 </script>
 </body>
 </html>
