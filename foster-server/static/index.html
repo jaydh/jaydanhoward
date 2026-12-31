@@ -57,9 +57,11 @@
       --border: #e5e7eb;
       --text: #1e1e1e;
       --text-light: #555555;
-      /* Darker than the real site's #3b82f6, which is 3.67:1 on white
-         (WCAG AA needs 4.5:1). Dark mode keeps its own accent below. */
-      --accent: #1d4ed8;
+      /* Coral accent; this shade is 5.1:1 on white (WCAG AA needs 4.5:1).
+         Dark mode keeps its own, lighter coral below. */
+      --accent: #c2410c;
+      --pill: #f4f4f5;
+      --pill-active: #e4e4e7;
     }
 
     body { font-family: 'IBM Plex Sans', 'IBM Plex Sans Fallback', -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; line-height: 1.6; }
@@ -78,9 +80,12 @@
        bug in production; this covers every current and future fx-if. */
     [fx-if] { display: none; }
 
+    /* Near-black, with gray body text and a coral accent (#ff7b6b is
+       7.6:1 on the page background, #a3a3a3 is 8.4:1). */
     html.dark .page {
-      --surface: #111827; --bg: var(--surface); --border: #374151;
-      --text: #e5e7eb; --text-light: #9ca3af; --accent: #60a5fa;
+      --surface: #0e0e0e; --bg: #080808; --border: #222222;
+      --text: #f2f2f2; --text-light: #a3a3a3; --accent: #ff7b6b;
+      --pill: #121212; --pill-active: #1f1f1f;
     }
 
     nav {
@@ -236,7 +241,7 @@
     }
     .lh-iframe { width: 100%; min-height: 50vh; border: 1px solid var(--border); border-radius: 0.75rem; }
 
-    .cluster-card { background: var(--bg); border-radius: 0.75rem; padding: 1.25rem; }
+    .cluster-card { background: var(--surface); border: 1px solid var(--border); border-radius: 0.75rem; padding: 1.25rem; }
     .cluster-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 1rem; flex-wrap: wrap; gap: 0.5rem; }
     .cluster-header h2 { margin: 0; padding: 0; border: 0; font-size: 1.15rem; }
     .cluster-live { font-size: 0.75rem; color: #15803d; }
@@ -371,6 +376,88 @@
     .pf-panel canvas:active { cursor: grabbing; }
     .pf-meta { font-size: 0.75rem; color: var(--text-light); font-family: ui-monospace, monospace; min-height: 1.1rem; }
     .pf-rank { color: var(--accent); font-weight: 600; }
+    /* ---- Layout and type: left sidebar on wide screens, a large greeting,
+       uppercase section titles, rounded cards and pill buttons. ---- */
+    body { background: #080808; }
+    html:not(.dark) body { background: #ffffff; }
+    .logo { display: inline-flex; align-items: center; gap: 0.75rem; letter-spacing: -0.01em; }
+    .logo:hover { text-decoration: none; }
+    .monogram {
+      display: inline-grid; place-items: center; width: 2.25rem; height: 2.25rem; border-radius: 0.6rem;
+      background: var(--pill-active); color: var(--text); font-weight: 700; font-size: 0.9rem; letter-spacing: 0.02em;
+    }
+    .nav-foot { display: flex; align-items: center; gap: 0.25rem; }
+    .nav-foot .icon-btn { font-size: 0.95rem; }
+    .nav-links a { border-radius: 0.6rem; }
+    .nav-links a:hover { color: var(--text); background: var(--pill); text-decoration: none; }
+    .nav-links a.active { color: var(--text); background: var(--pill-active); }
+    .nav-links a.active::after { display: none; }
+    button.icon-btn { border-radius: 0.6rem; }
+    button.icon-btn:hover { color: var(--text); background: var(--pill); }
+
+    h1 {
+      font-size: 1.6rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.04em;
+      color: var(--text);
+    }
+    h2 { font-weight: 600; border-top-color: var(--border); }
+    p { line-height: 1.75; }
+    p a { text-decoration: none; }
+    p a:hover { text-decoration: underline; }
+    /* Accent links in running text still need a non-color cue (WCAG
+       link-in-text-block): a thin underline in the accent's tint. */
+    p a { border-bottom: 1px solid color-mix(in srgb, var(--accent) 40%, transparent); }
+
+    .hero h1 {
+      font-size: clamp(2.4rem, 6vw, 4rem); line-height: 1.1; text-transform: none;
+      letter-spacing: -0.02em; margin-bottom: 1.75rem;
+    }
+    .hero .tagline { font-size: 1.15rem; color: var(--text-light); margin-bottom: 1.75rem; }
+    .hero p { font-size: 1.1rem; }
+    #about { padding-top: 6rem; }
+    #about .narrow { margin: 0; }
+
+    /* Cards and buttons */
+    .cluster-card, .life-box, .pf-box, #visitors-widget, #lighthouse-widget, #request-trace-container {
+      border-radius: 1rem;
+    }
+    main button:not(.life-icon-btn):not(.icon-btn) {
+      border-radius: 999px; border: 1px solid var(--border); background: transparent; color: var(--text);
+      padding: 0.5rem 1.1rem; font: inherit; cursor: pointer;
+      transition: border-color 0.15s, background 0.15s;
+    }
+    main button:not(.life-icon-btn):not(.icon-btn):hover:not(:disabled) {
+      border-color: var(--text-light); background: var(--pill);
+    }
+    main button:disabled { opacity: 0.5; cursor: default; }
+    footer { border-top: none; }
+
+    /* Wide screens: the nav is a fixed left sidebar. */
+    @media (min-width: 1024px) {
+      .page { padding-left: 17rem; }
+      nav {
+        position: fixed; top: 0; left: 0; bottom: 0; width: 17rem; padding: 2.5rem 1.25rem;
+        border-bottom: none; border-right: 1px solid var(--border); background: var(--bg);
+        overflow-y: auto;
+      }
+      .nav-inner { flex-direction: column; align-items: stretch; height: 100%; gap: 2.5rem; max-width: none; }
+      .logo { font-size: 1.05rem; padding: 0 0.5rem; }
+      .monogram { width: 3rem; height: 3rem; font-size: 1.1rem; border-radius: 0.8rem; }
+      .nav-links { flex-direction: column; align-items: stretch; margin-left: 0; gap: 0.4rem; flex-wrap: nowrap; }
+      .nav-links a { padding: 0.7rem 1rem; background: var(--pill); }
+      .nav-foot { margin-top: auto; flex-wrap: wrap; }
+      .contact-menu { top: auto; bottom: 100%; left: 0; right: auto; margin: 0 0 0.5rem; }
+      main { padding-left: 3.5rem; padding-right: 3.5rem; }
+    }
+    /* Narrow screens: a compact top bar whose links scroll sideways. */
+    @media (max-width: 1023.98px) {
+      nav { padding: 0.75rem 1rem; }
+      .nav-inner { flex-wrap: wrap; gap: 0.5rem 1rem; }
+      .nav-links { order: 3; width: 100%; margin-left: 0; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+      .nav-links a { white-space: nowrap; padding: 0.4rem 0.8rem; }
+      .nav-foot { margin-left: auto; }
+      .monogram { width: 2rem; height: 2rem; }
+      main { padding-top: 3.5rem; padding-bottom: 3.5rem; }
+    }
   </style>
 </head>
 <body>
@@ -378,7 +465,7 @@
 <div class="page" fx-machine="spy">
   <nav>
     <div class="nav-inner">
-      <a href="#about" class="logo">Jay Dan Howard</a>
+      <a href="#about" class="logo"><span class="monogram" aria-hidden="true">JH</span><span>Jay Dan Howard</span></a>
       <div class="nav-links" id="scroll-spy-links">
         <a href="#about" fx-class="about:active">About</a>
         <a href="#trace" fx-class="trace:active">Request Trace</a>
@@ -387,7 +474,8 @@
         <a href="#life" fx-class="life:active">Game of Life</a>
         <a href="#path" fx-class="path:active">Pathfinding</a>
         <a href="#photography" fx-class="photography:active">Photography</a>
-
+      </div>
+      <div class="nav-foot">
         <button class="icon-btn" id="theme-toggle" fx-on="click->theme:toggle" aria-label="Toggle dark mode">
           <span class="theme-icon-moon">&#9789;</span>
           <span class="theme-icon-sun">&#9788;</span>
@@ -406,8 +494,9 @@
   </nav>
 
   <main id="about" fx-on="enter->about">
-    <div class="narrow">
-      <h1>About</h1>
+    <div class="narrow hero">
+      <h1>Hey, I'm Jay</h1>
+      <p class="tagline">Engineer | Satellites | Homelab | Rust</p>
       <p>
         You're on some old computers and Raspberry Pis in my closet. This site runs on a self-hosted
         <a href="https://kubernetes.io/" target="_blank" rel="noreferrer">Kubernetes</a> cluster —
