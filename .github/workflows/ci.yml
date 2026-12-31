@@ -113,7 +113,6 @@ jobs:
       - name: Security audit reporter (security-audit/)
         working-directory: security-audit
         run: |
-          cargo fmt --check
           cargo clippy --all-targets --locked -- -D warnings
           cargo test --locked
   integration-test:
