@@ -29,6 +29,16 @@ const STEP_MINUTES: f64 = 5.0;
 const STEPS: usize = 288;
 const STEP_MS: f64 = STEP_MINUTES * 60_000.0;
 const MISS_THRESHOLD_KM: f64 = 10.0;
+/// Pairs closing slower than this (10 m/s) are docked or flying together
+/// (the ISS and its Poisk module, a fresh launch's train), not conjunctions.
+const CO_MOVING_KM_S: f32 = 0.01;
+/// Screen automatically once the newest saved screening is this old.
+const AUTO_SCREEN_AFTER: std::time::Duration = std::time::Duration::from_secs(24 * 3600);
+/// How often each replica checks the age and re-reads the newest screening.
+const AUTO_CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+/// group_name of the row that claims an automatic run (on the one-running
+/// unique index from migration 0003); deleted when the run ends.
+const AUTO_CLAIM_GROUP: &str = "auto-claim";
 const HOOTS_BUFFER_KM: f64 = 30.0;
 
 #[derive(Clone, Serialize)]
@@ -67,6 +77,9 @@ pub fn initial_state() -> ScreeningState {
 pub struct ConjunctionAppState {
     pub screening: ScreeningState,
     pub pool: PgPool,
+    /// The newest completed screening in Postgres, re-read every minute so
+    /// every replica shows the same results whichever one ran them.
+    pub last: Arc<tokio::sync::RwLock<Value>>,
 }
 
 fn altitude_band(line2: &str) -> (f64, f64) {
@@ -206,6 +219,9 @@ fn propagate_pair(pa: &SatProp, pb: &SatProp, now_unix_ms: f64) -> Vec<Conjuncti
                 _ => 0.0,
             };
 
+            if rel_vel < CO_MOVING_KM_S {
+                continue;
+            }
             events.push(ConjunctionEventOut {
                 sat_a: pa.name.clone(),
                 sat_b: pb.name.clone(),
@@ -338,32 +354,93 @@ fn run_screening_blocking(pool: PgPool) -> Screening {
 /// Kick off a screening pass in the background, unless one is already
 /// running. Called from the "conjunction" machine's `start` reducer.
 pub fn start(state: &ConjunctionAppState) {
-    let screening = state.screening.clone();
-    let pool = state.pool.clone();
-    tokio::spawn(async move {
-        {
-            let mut s = screening.lock().await;
-            if matches!(*s, Screening::Running) {
-                return;
-            }
-            *s = Screening::Running;
+    let state = state.clone();
+    tokio::spawn(async move { run(&state).await });
+}
+
+/// Run one screening pass in this process (unless one already is), then
+/// re-read the newest result so this replica shows it straight away.
+async fn run(state: &ConjunctionAppState) {
+    {
+        let mut s = state.screening.lock().await;
+        if matches!(*s, Screening::Running) {
+            return;
         }
-        let result = tokio::task::spawn_blocking(move || run_screening_blocking(pool))
+        *s = Screening::Running;
+    }
+    let pool = state.pool.clone();
+    let result = tokio::task::spawn_blocking(move || run_screening_blocking(pool))
+        .await
+        .unwrap_or_else(|e| Screening::Failed {
+            error: e.to_string(),
+        });
+    *state.screening.lock().await = result;
+    *state.last.write().await = latest_from_db(&state.pool).await;
+}
+
+/// Every minute: re-read the newest screening (so a run on any replica
+/// shows everywhere), and if it is over a day old, screen again; one
+/// replica wins the claim row, the others skip.
+pub fn spawn_auto_screening(state: ConjunctionAppState) {
+    tokio::spawn(async move {
+        let mut ticker = tokio::time::interval(AUTO_CHECK_EVERY);
+        loop {
+            ticker.tick().await;
+            *state.last.write().await = latest_from_db(&state.pool).await;
+            let age: Option<f64> = sqlx::query_scalar(
+                "SELECT EXTRACT(EPOCH FROM NOW() - MAX(completed_at))::float8 FROM conjunction_screenings WHERE status = 'complete'",
+            )
+            .fetch_one(&state.pool)
             .await
-            .unwrap_or_else(|e| Screening::Failed {
-                error: e.to_string(),
-            });
-        *screening.lock().await = result;
+            .ok()
+            .flatten();
+            if !needs_auto_screen(age) {
+                continue;
+            }
+            // A claim left by a pod that died mid-run stops blocking after 2h.
+            let _ = sqlx::query(
+                "DELETE FROM conjunction_screenings WHERE group_name = $1 AND status = 'running' AND started_at < NOW() - INTERVAL '2 hours'",
+            )
+            .bind(AUTO_CLAIM_GROUP)
+            .execute(&state.pool)
+            .await;
+            let hostname = std::env::var("HOSTNAME").unwrap_or_else(|_| "local-dev".to_string());
+            let claim: Option<i64> = sqlx::query_scalar(
+                "INSERT INTO conjunction_screenings (group_name, status, calculated_by) VALUES ($1, 'running', $2) ON CONFLICT DO NOTHING RETURNING id",
+            )
+            .bind(AUTO_CLAIM_GROUP)
+            .bind(&hostname)
+            .fetch_optional(&state.pool)
+            .await
+            .ok()
+            .flatten();
+            let Some(claim) = claim else { continue };
+            run(&state).await;
+            let _ = sqlx::query("DELETE FROM conjunction_screenings WHERE id = $1")
+                .bind(claim)
+                .execute(&state.pool)
+                .await;
+        }
     });
 }
 
-/// Current screening as JSON (`{"status": …}`). Before anything has run in
-/// this process, `last_from_db` (the latest completed screening, loaded at
-/// startup) stands in for "idle".
-pub async fn current(state: &ConjunctionAppState, last_from_db: &Value) -> Value {
+/// Whether the newest completed screening (`age_secs` old, None if there is
+/// none) is stale enough to screen again.
+fn needs_auto_screen(age_secs: Option<f64>) -> bool {
+    age_secs.is_none_or(|a| a > AUTO_SCREEN_AFTER.as_secs_f64())
+}
+
+/// Current screening as JSON (`{"status": …}`): a pass running or failed in
+/// this process, otherwise the newest completed one from Postgres.
+pub async fn current(state: &ConjunctionAppState) -> Value {
     let current = state.screening.lock().await.clone();
-    if matches!(current, Screening::Idle) && last_from_db["status"] == "complete" {
-        return last_from_db.clone();
+    if matches!(current, Screening::Running | Screening::Failed { .. }) {
+        return serde_json::to_value(current)
+            .unwrap_or_else(|_| serde_json::json!({ "status": "idle" }));
+    }
+    let last = state.last.read().await.clone();
+    if last["status"] == "complete" {
+        return last;
     }
     serde_json::to_value(current).unwrap_or_else(|_| serde_json::json!({ "status": "idle" }))
 }
@@ -385,7 +462,7 @@ pub fn screening_view(v: &Value) -> Value {
     // re-sent every 2s while someone watches.
     let mut sorted: Vec<&Value> = v["events"]
         .as_array()
-        .map(|a| a.iter().collect())
+        .map(|a| a.iter().filter(|e| !co_moving(e)).collect())
         .unwrap_or_default();
     sorted.sort_by(|a, b| {
         let miss = |e: &Value| e["miss_distance_km"].as_f64().unwrap_or(f64::MAX);
@@ -397,6 +474,13 @@ pub fn screening_view(v: &Value) -> Value {
         view["busy"] = Value::String(String::new());
     }
     view
+}
+
+/// A stored event from before CO_MOVING_KM_S was applied at screening time.
+fn co_moving(e: &Value) -> bool {
+    e["rel_velocity_km_s"]
+        .as_f64()
+        .is_some_and(|v| v < f64::from(CO_MOVING_KM_S))
 }
 
 /// Most events shown in the table.
@@ -448,8 +532,9 @@ pub async fn latest_from_db(pool: &PgPool) -> Value {
         Some(r) => {
             use sqlx::Row;
             let id: i64 = r.try_get("id").unwrap_or(0);
-            let events = sqlx::query("SELECT sat_a, sat_b, tca_unix_ms, miss_distance_km, rel_velocity_km_s FROM conjunction_events WHERE screening_id = $1 ORDER BY miss_distance_km LIMIT 50")
+            let events = sqlx::query("SELECT sat_a, sat_b, tca_unix_ms, miss_distance_km, rel_velocity_km_s FROM conjunction_events WHERE screening_id = $1 AND rel_velocity_km_s >= $2 ORDER BY miss_distance_km LIMIT 50")
                 .bind(id)
+                .bind(CO_MOVING_KM_S)
                 .fetch_all(pool)
                 .await
                 .unwrap_or_default();
@@ -505,6 +590,24 @@ mod view_tests {
         assert_eq!(rows[2]["tca"], "Dec 31 00:00:00 UTC");
         assert_eq!(rows[2]["vel"], "11.23");
         assert_eq!(rows[0]["tca"], "—");
+    }
+
+    #[test]
+    fn co_moving_pairs_are_dropped() {
+        let v = serde_json::json!({"status": "complete", "events": [
+            {"sat_a": "ISS (ZARYA)", "sat_b": "POISK", "miss_distance_km": 0.0, "rel_velocity_km_s": 0.0},
+            {"sat_a": "A", "sat_b": "B", "miss_distance_km": 4.0, "rel_velocity_km_s": 9.1},
+        ]});
+        let rows = screening_view(&v)["events"].as_array().unwrap().clone();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0]["sat_a"], "A");
+    }
+
+    #[test]
+    fn auto_screen_when_stale_or_never() {
+        assert!(needs_auto_screen(None));
+        assert!(needs_auto_screen(Some(25.0 * 3600.0)));
+        assert!(!needs_auto_screen(Some(3600.0)));
     }
 
     #[test]
