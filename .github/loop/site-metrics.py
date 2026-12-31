@@ -5,7 +5,7 @@ the Lighthouse CronJob uploads) on stdin and prints category scores, the core
 metrics, and the audits that are losing points, as markdown. Prints a single
 "unavailable" line instead of failing, so a site outage never stops grooming.
 
-Usage: curl -s https://jaydanhoward.com/lighthouse.html | python3 -I scripts/site-metrics.py
+Usage: curl -s https://jaydanhoward.com/lighthouse.html | python3 -I .github/loop/site-metrics.py
 """
 
 import json
