@@ -476,27 +476,80 @@ async fn ranked_by(
     .await
 }
 
-/// Map dots for one class, rounded to 0.1° so nearby visits share a dot.
+/// Fine-grained lat/lon/count row from the visitors table.
+#[derive(FromRow)]
+pub(crate) struct RawPoint {
+    pub(crate) lat: Option<f64>,
+    pub(crate) lon: Option<f64>,
+    pub(crate) count: i64,
+}
+
+/// Merge fine-grained points into map dots grouped by a 2° grid cell,
+/// placing each dot at the visit-weighted mean of its group's lat/lon.
+/// Returns at most `limit` dots, sorted by visit count descending.
+pub(crate) fn group_and_limit_points(rows: &[RawPoint], limit: usize) -> Vec<Value> {
+    // Group by 2° cell (floor toward -inf).
+    let mut cells: std::collections::BTreeMap<(i32, i32), (f64, f64, i64)> =
+        std::collections::BTreeMap::new();
+    for row in rows {
+        let lat = row.lat.unwrap_or_default();
+        let lon = row.lon.unwrap_or_default();
+        let count = row.count;
+        // Cell indices: floor(lat/2) and floor(lon/2), i.e. the bucket this point belongs to.
+        let cx = (lon / 2.0).floor() as i32;
+        let cy = (lat / 2.0).floor() as i32;
+        let entry = cells.entry((cx, cy)).or_insert((0.0, 0.0, 0));
+        entry.0 += lat * count as f64; // weighted lat numerator
+        entry.1 += lon * count as f64; // weighted lon numerator
+        entry.2 += count; // total visits in this cell
+    }
+
+    let mut grouped: Vec<(f64, f64, i64)> = cells
+        .into_iter()
+        .map(|((_cx, _cy), (wn_lat, wn_lon, total))| {
+            let lat = if total > 0 {
+                wn_lat / total as f64
+            } else {
+                0.0
+            };
+            let lon = if total > 0 {
+                wn_lon / total as f64
+            } else {
+                0.0
+            };
+            (lat, lon, total)
+        })
+        .collect();
+
+    // Sort by visit count descending, truncate to limit.
+    grouped.sort_by_key(|a| std::cmp::Reverse(a.2));
+    grouped.truncate(limit);
+
+    // Convert to map dots.
+    grouped
+        .into_iter()
+        .map(|(lat, lon, _count)| {
+            let (x, y) = map_percent(lon, lat);
+            json!({ "lat": lat, "lon": lon, "x": x, "y": y })
+        })
+        .collect()
+}
+
+/// Map dots for one class: fetch fine-grained (lat, lon, count) rows then
+/// merge into map groups, placing each dot at the visit-weighted mean of its
+/// group's lat/lon. Truncated to 500 dots by visit count descending.
 async fn map_points(pool: &PgPool, class: &str) -> Vec<Value> {
-    sqlx::query(AssertSqlSafe(format!(
-        "SELECT ROUND(lat::numeric, 1)::float8 as lat, ROUND(lon::numeric, 1)::float8 as lon
+    let rows = sqlx::query_as::<_, RawPoint>(AssertSqlSafe(format!(
+        "SELECT lat, lon, COUNT(*) AS count
          FROM visitors
          WHERE {class} AND {WINDOW} AND lat IS NOT NULL AND lon IS NOT NULL
-         GROUP BY ROUND(lat::numeric, 1), ROUND(lon::numeric, 1) LIMIT 500"
+         GROUP BY lat, lon"
     )))
     .fetch_all(pool)
     .await
-    .unwrap_or_default()
-    .iter()
-    .map(|row| {
-        let lat = row.try_get::<f64, _>("lat").unwrap_or(0.0);
-        let lon = row.try_get::<f64, _>("lon").unwrap_or(0.0);
-        let (x, y) = map_percent(lon, lat);
-        // x/y: CSS left/top on the world map, bound per dot via
-        // fx-bind-attr="style.left=item:x style.top=item:y".
-        json!({ "lat": lat, "lon": lon, "x": x, "y": y })
-    })
-    .collect()
+    .unwrap_or_default();
+
+    group_and_limit_points(&rows, 500)
 }
 
 const PEOPLE: &str = "is_bot = false";
@@ -788,5 +841,94 @@ mod tests {
         assert!(b.take(t0 + Duration::from_secs(61)));
         b.pause(Duration::from_secs(3600));
         assert!(!b.take(Instant::now() + Duration::from_secs(120)));
+    }
+
+    #[test]
+    fn map_grouping_merges_nearby_points() {
+        // Points in the same 2° cell merge to a weighted mean.
+        let rows = [
+            RawPoint {
+                lat: Some(49.5),
+                lon: Some(-100.5),
+                count: 1,
+            },
+            RawPoint {
+                lat: Some(49.8),
+                lon: Some(-100.2),
+                count: 3,
+            },
+        ];
+        let dots = group_and_limit_points(&rows, 10);
+        assert_eq!(dots.len(), 1);
+        // Weighted mean lat: (49.5*1 + 49.8*3) / 4 = (49.5+149.4)/4 = 49.725
+        let d = &dots[0];
+        assert!((d["lat"].as_f64().unwrap() - 49.725).abs() < 1e-10);
+        // Weighted mean lon: (-100.5*1 + -100.2*3) / 4 = (-100.5-300.6)/4 = -100.275
+        assert!((d["lon"].as_f64().unwrap() - (-100.275)).abs() < 1e-10);
+    }
+
+    #[test]
+    fn map_grouping_keeps_distant_points_separate() {
+        let rows = [
+            RawPoint {
+                lat: Some(40.0),
+                lon: Some(-74.0),
+                count: 5,
+            },
+            RawPoint {
+                lat: Some(51.0),
+                lon: Some(0.0),
+                count: 3,
+            }, // different cells
+        ];
+        let dots = group_and_limit_points(&rows, 10);
+        assert_eq!(dots.len(), 2);
+    }
+
+    #[test]
+    fn map_grouping_truncates_to_limit_by_count() {
+        let mut rows = Vec::new();
+        for i in 0..20i64 {
+            rows.push(RawPoint {
+                lat: Some(10.0 + i as f64),
+                lon: Some(-50.0 + i as f64),
+                count: i + 1,
+            });
+        }
+        let dots = group_and_limit_points(&rows, 5);
+        assert_eq!(dots.len(), 5);
+
+        // Points form 10 cells of 2 consecutive points each.
+        // Pair m (indices 2m, 2m+1): count = (2m+1) + (2m+2) = 4m + 3.
+        // Top-5 means pairs m=5..9 with counts 23, 27, 31, 35, 39.
+        // The bottom-of-the-cut count is 23 from pair m=5.
+        let min_group_count: i64 = dots
+            .iter()
+            .map(|dot| {
+                let lat = dot["lat"].as_f64().unwrap();
+                // cy = floor(lat / 2). For our input, the cell row identifies m:
+                //   lat ∈ {10+2m, 11+2m} → cy = 5+m for any non-negative m.
+                let cy = (lat / 2.0).floor() as i32;
+                let m = cy - 5_i32;
+                if (0..10).contains(&m) {
+                    (4 * m + 3) as i64
+                } else {
+                    0
+                }
+            })
+            .min()
+            .unwrap();
+
+        assert!(
+            min_group_count >= 23,
+            "expected minimum group count ≥ 23 but got {}",
+            min_group_count
+        );
+    }
+
+    #[test]
+    fn map_grouping_empty_input_returns_empty() {
+        let dots = group_and_limit_points(&[], 10);
+        assert!(dots.is_empty());
     }
 }
