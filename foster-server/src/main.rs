@@ -273,41 +273,46 @@ async fn main() {
         // Shared: it drives the one server-side simulation (running flag +
         // speed are process-wide atomics), so every visitor sees the same
         // run/pause state and speed.
-        MachineBuilder::new("satellites", "running", steps_ctx(12))
-            .state("paused")
-            .on("running", "toggle_run", "paused", move |ctx, _| {
-                running_for_pause.store(false, std::sync::atomic::Ordering::Relaxed);
-                Ok(ctx)
-            })
-            .on("paused", "toggle_run", "running", move |ctx, _| {
-                running_for_resume.store(true, std::sync::atomic::Ordering::Relaxed);
-                Ok(ctx)
-            })
-            .on("running", "speed_up", "running", move |_ctx, _| {
-                let next =
-                    (steps_up_running.load(std::sync::atomic::Ordering::Relaxed) * 2).min(96);
-                steps_up_running.store(next, std::sync::atomic::Ordering::Relaxed);
-                Ok(steps_ctx(next))
-            })
-            .on("paused", "speed_up", "paused", move |_ctx, _| {
-                let next = (steps_up_paused.load(std::sync::atomic::Ordering::Relaxed) * 2).min(96);
-                steps_up_paused.store(next, std::sync::atomic::Ordering::Relaxed);
-                Ok(steps_ctx(next))
-            })
-            .on("running", "speed_down", "running", move |_ctx, _| {
-                let cur = steps_down_running.load(std::sync::atomic::Ordering::Relaxed);
-                let next = (cur / 2).max(1);
-                steps_down_running.store(next, std::sync::atomic::Ordering::Relaxed);
-                Ok(steps_ctx(next))
-            })
-            .on("paused", "speed_down", "paused", move |_ctx, _| {
-                let cur = steps_down_paused.load(std::sync::atomic::Ordering::Relaxed);
-                let next = (cur / 2).max(1);
-                steps_down_paused.store(next, std::sync::atomic::Ordering::Relaxed);
-                Ok(steps_ctx(next))
-            })
-            .shared()
-            .build()
+        MachineBuilder::new(
+            "satellites",
+            "running",
+            steps_ctx(satellites::DEFAULT_STEPS),
+        )
+        .state("paused")
+        .on("running", "toggle_run", "paused", move |ctx, _| {
+            running_for_pause.store(false, std::sync::atomic::Ordering::Relaxed);
+            Ok(ctx)
+        })
+        .on("paused", "toggle_run", "running", move |ctx, _| {
+            running_for_resume.store(true, std::sync::atomic::Ordering::Relaxed);
+            Ok(ctx)
+        })
+        .on("running", "speed_up", "running", move |_ctx, _| {
+            let next = (steps_up_running.load(std::sync::atomic::Ordering::Relaxed) * 2)
+                .min(satellites::MAX_STEPS);
+            steps_up_running.store(next, std::sync::atomic::Ordering::Relaxed);
+            Ok(steps_ctx(next))
+        })
+        .on("paused", "speed_up", "paused", move |_ctx, _| {
+            let next = (steps_up_paused.load(std::sync::atomic::Ordering::Relaxed) * 2)
+                .min(satellites::MAX_STEPS);
+            steps_up_paused.store(next, std::sync::atomic::Ordering::Relaxed);
+            Ok(steps_ctx(next))
+        })
+        .on("running", "speed_down", "running", move |_ctx, _| {
+            let cur = steps_down_running.load(std::sync::atomic::Ordering::Relaxed);
+            let next = (cur / 2).max(1);
+            steps_down_running.store(next, std::sync::atomic::Ordering::Relaxed);
+            Ok(steps_ctx(next))
+        })
+        .on("paused", "speed_down", "paused", move |_ctx, _| {
+            let cur = steps_down_paused.load(std::sync::atomic::Ordering::Relaxed);
+            let next = (cur / 2).max(1);
+            steps_down_paused.store(next, std::sync::atomic::Ordering::Relaxed);
+            Ok(steps_ctx(next))
+        })
+        .shared()
+        .build()
     };
     machines.insert("satellites".to_string(), satellites_machine);
 
