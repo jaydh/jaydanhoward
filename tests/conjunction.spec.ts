@@ -29,9 +29,18 @@ test('conjunction events do not flash after loading completes', async ({ page })
 
   // Rendered fx-for rows carry data-fx-item (the hidden template <li> doesn't).
   const events = page.locator('[fx-machine="conjunction"] li[data-fx-item]');
-  await expect(async () => {
-    expect(await events.count()).toBeGreaterThan(0);
-  }).toPass({ timeout: 30_000 });
+  // The screening runs on live CelesTrak data: when it is slow or returns
+  // nothing, there is nothing to flash-test either (until #82 gives this a
+  // fixed payload), so skip as above rather than fail unrelated changes.
+  let haveEvents = false;
+  const eventsDeadline = Date.now() + 45_000;
+  while (Date.now() < eventsDeadline && !haveEvents) {
+    await page.waitForTimeout(500);
+    haveEvents = (await events.count()) > 0;
+  }
+  if (!haveEvents) {
+    test.skip(true, 'Conjunction screening produced no events in 45 s — live CelesTrak data slow or empty');
+  }
 
   await page.waitForTimeout(2_000);
 
