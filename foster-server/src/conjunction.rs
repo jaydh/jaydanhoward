@@ -218,21 +218,31 @@ fn propagate_pair(pa: &SatProp, pb: &SatProp, now_unix_ms: f64) -> Vec<Conjuncti
     events
 }
 
-fn fetch_tle_group_blocking(group: &str) -> Vec<(String, String, String)> {
+/// (name, line 1, line 2) triples from a CelesTrak TLE response, or `None` if
+/// it holds none (CelesTrak's plain-text notices, an error page).
+fn parse_tle_group(body: &str) -> Option<Vec<(String, String, String)>> {
+    let tles: Vec<_> = body
+        .lines()
+        .collect::<Vec<_>>()
+        .chunks(3)
+        .filter(|c| c.len() == 3 && c[1].starts_with("1 ") && c[2].starts_with("2 "))
+        .map(|c| (c[0].trim().to_string(), c[1].to_string(), c[2].to_string()))
+        .collect();
+    (!tles.is_empty()).then_some(tles)
+}
+
+fn fetch_tle_group_blocking(group: &str) -> Result<Vec<(String, String, String)>, String> {
     let url = format!("https://celestrak.org/NORAD/elements/gp.php?GROUP={group}&FORMAT=tle");
     let body = reqwest::blocking::Client::builder()
         .user_agent("Mozilla/5.0 (compatible; jaydanhoward-foster-migration)")
         .timeout(std::time::Duration::from_secs(30))
         .build()
         .and_then(|c| c.get(&url).send())
+        // CelesTrak answers a repeat download of an unchanged group with a 403.
+        .and_then(|r| r.error_for_status())
         .and_then(|r| r.text())
-        .unwrap_or_default();
-    body.lines()
-        .collect::<Vec<_>>()
-        .chunks(3)
-        .filter(|c| c.len() == 3)
-        .map(|c| (c[0].trim().to_string(), c[1].to_string(), c[2].to_string()))
-        .collect()
+        .map_err(|e| format!("TLE fetch failed: {e}"))?;
+    parse_tle_group(&body).ok_or_else(|| format!("TLE fetch failed: no TLEs for group {group}"))
 }
 
 /// Real screening pass: fetches real TLEs (stations + gps-ops + geo — same
@@ -244,10 +254,16 @@ fn fetch_tle_group_blocking(group: &str) -> Vec<(String, String, String)> {
 fn run_screening_blocking(pool: PgPool) -> Screening {
     let started = SystemTime::now();
 
-    let tles: Vec<(String, String, String)> = ["stations", "gps-ops", "geo"]
-        .iter()
-        .flat_map(|g| fetch_tle_group_blocking(g))
+    // A missing group would be reported (and saved) as a screening that found
+    // nothing in it, so any failed fetch fails the whole pass.
+    let groups: Result<Vec<_>, String> = ["stations", "gps-ops", "geo"]
+        .into_iter()
+        .map(fetch_tle_group_blocking)
         .collect();
+    let tles: Vec<(String, String, String)> = match groups {
+        Ok(groups) => groups.concat(),
+        Err(error) => return Screening::Failed { error },
+    };
 
     let props: Vec<Option<SatProp>> = tles
         .iter()
@@ -445,5 +461,32 @@ pub async fn latest_from_db(pool: &PgPool) -> Value {
             })
         }
         None => serde_json::json!({ "status": "idle" }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn celestrak_notice_is_not_a_tle_group() {
+        let notice = "GP data has not updated since your last successful\n\
+                      download of GROUP=stations at 2026-12-31 00:00:00 UTC.\n\
+                      Data is updated once every 2 hours.\n";
+        assert!(parse_tle_group(notice).is_none());
+        assert!(parse_tle_group("").is_none());
+    }
+
+    #[test]
+    fn parses_tle_triples() {
+        let body = "ISS (ZARYA)             \r\n1 25544U\r\n2 25544\r\n";
+        assert_eq!(
+            parse_tle_group(body),
+            Some(vec![(
+                "ISS (ZARYA)".to_string(),
+                "1 25544U".to_string(),
+                "2 25544".to_string()
+            )])
+        );
     }
 }

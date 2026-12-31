@@ -29,9 +29,15 @@ test('conjunction events do not flash after loading completes', async ({ page })
 
   // Rendered fx-for rows carry data-fx-item (the hidden template <li> doesn't).
   const events = page.locator('[fx-machine="conjunction"] li[data-fx-item]');
+  // A screening whose TLE download CelesTrak refused (it throttles repeat
+  // downloads from one IP) ends as "failed", with nothing to flash-test either.
+  const stats = page.locator('[fx-machine="conjunction"] [fx-text="stats"]');
+  let fetchFailed = false;
   await expect(async () => {
-    expect(await events.count()).toBeGreaterThan(0);
+    fetchFailed = ((await stats.textContent()) ?? '').startsWith('TLE fetch failed');
+    expect(fetchFailed || (await events.count()) > 0).toBe(true);
   }).toPass({ timeout: 30_000 });
+  test.skip(fetchFailed, 'CelesTrak refused the TLE download');
 
   await page.waitForTimeout(2_000);
 
