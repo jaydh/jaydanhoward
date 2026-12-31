@@ -1,12 +1,11 @@
 //! 3D satellite globe (Foster widget): WebGL2 earth, equator, pole axis and
 //! one point per tracked satellite, colored by orbit band, with drag/zoom
 //! camera, preset views and band filters. Positions come from the server's
-//! shared SGP4 snapshot (`GET /api/satellites`, polled once a second while
+//! shared SGP4 snapshot (`GET /api/satellites?v=2`, polled once a second while
 //! on screen) and are interpolated between the two latest samples for smooth
 //! motion. Run/pause and speed live in the shared "satellites" Foster
 //! machine this widget sits inside.
 
-use serde::Deserialize;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use wasm_bindgen::prelude::*;
@@ -16,6 +15,12 @@ use web_sys::{
     WebGlProgram,
 };
 use widget_common::*;
+
+/// The server's file, so both ends share one definition of the format.
+#[path = "../../../foster-server/src/satellite_wire.rs"]
+#[allow(dead_code)] // the server's half
+mod wire;
+use wire::Snapshot;
 
 const VERT: &str = r#"#version 300 es
 in vec3 position;
@@ -40,63 +45,19 @@ void main() {
     fragColor = vec4(vColor, 1.0);
 }"#;
 
-const ASTRANIS_IDS: [u32; 5] = [56371, 62454, 62455, 62456, 62457];
 const POLL_MS: i32 = 1000;
 
-#[derive(Deserialize, Clone, Copy)]
-struct Pos {
-    x: f32,
-    y: f32,
-    z: f32,
-    altitude_km: f64,
-    inclination_deg: f64,
-    norad_id: u32,
-}
-
-#[derive(Deserialize)]
-struct Snapshot {
-    time_ms: f64,
-    count: u64,
-    positions: Vec<Pos>,
-}
-
-fn is_geo(alt: f64, incl: f64) -> bool {
-    alt > 35000.0 && alt < 37000.0 && incl.abs() < 5.0
-}
-
-fn band_index(alt: f64, incl: f64) -> u32 {
-    if is_geo(alt, incl) {
-        4
-    } else if alt < 600.0 {
-        0
-    } else if alt < 2000.0 {
-        1
-    } else if alt < 20000.0 {
-        2
-    } else if alt < 35000.0 {
-        3
-    } else {
-        5
-    }
-}
-
-fn color(alt: f64, incl: f64, astranis: bool) -> [f32; 3] {
+fn color(band: u8, astranis: bool) -> [f32; 3] {
     if astranis {
         return [0.0, 0.86, 0.71];
     }
-    if is_geo(alt, incl) {
-        return [1.0, 0.3, 0.3];
-    }
-    if alt < 600.0 {
-        [0.3, 0.8, 1.0]
-    } else if alt < 2000.0 {
-        [0.5, 1.0, 0.5]
-    } else if alt < 20000.0 {
-        [1.0, 0.8, 0.2]
-    } else if alt < 35000.0 {
-        [1.0, 0.5, 0.2]
-    } else {
-        [0.8, 0.6, 1.0]
+    match band {
+        0 => [0.3, 0.8, 1.0],
+        1 => [0.5, 1.0, 0.5],
+        2 => [1.0, 0.8, 0.2],
+        3 => [1.0, 0.5, 0.2],
+        4 => [1.0, 0.3, 0.3],
+        _ => [0.8, 0.6, 1.0],
     }
 }
 
@@ -408,15 +369,18 @@ fn now() -> f64 {
 }
 
 async fn fetch_snapshot() -> Result<Snapshot, JsValue> {
-    let resp: web_sys::Response =
-        wasm_bindgen_futures::JsFuture::from(window().fetch_with_str("/api/satellites"))
-            .await?
-            .dyn_into()?;
-    let text = wasm_bindgen_futures::JsFuture::from(resp.text()?)
-        .await?
-        .as_string()
-        .unwrap_or_default();
-    serde_json::from_str(&text).map_err(|e| JsValue::from_str(&e.to_string()))
+    // Never through the HTTP cache: mid-rollout an old replica answers with
+    // JSON marked cacheable for a day.
+    let init = web_sys::RequestInit::new();
+    init.set_cache(web_sys::RequestCache::NoStore);
+    let resp: web_sys::Response = wasm_bindgen_futures::JsFuture::from(
+        window().fetch_with_str_and_init("/api/satellites?v=2", &init),
+    )
+    .await?
+    .dyn_into()?;
+    let buffer = wasm_bindgen_futures::JsFuture::from(resp.array_buffer()?).await?;
+    wire::decode(&js_sys::Uint8Array::new(&buffer).to_vec())
+        .ok_or_else(|| JsValue::from_str("not a satellite snapshot"))
 }
 
 /// Repeat `f` while a button is held (after 200ms, every 50ms); a plain
@@ -580,14 +544,14 @@ pub fn mount(_el: Element) {
         let (samples, visible) = (samples.clone(), visible.clone());
         let poll = Closure::<dyn FnMut()>::new(move || {
             if !visible.get() {
-                return; // off screen: skip the ~2MB fetch + parse
+                return; // off screen: skip the fetch
             }
             let samples = samples.clone();
             wasm_bindgen_futures::spawn_local(async move {
                 match fetch_snapshot().await {
-                    Ok(snap) if !snap.positions.is_empty() => {
+                    Ok(snap) if !snap.sats.is_empty() => {
                         by_id::<HtmlElement>("sat-count")
-                            .set_text_content(Some(&snap.count.to_string()));
+                            .set_text_content(Some(&snap.sats.len().to_string()));
                         let mins = (snap.time_ms / 60_000.0).floor() as i64 % 1440;
                         by_id::<HtmlElement>("sat-time").set_text_content(Some(&format!(
                             "{:02}:{:02}",
@@ -625,7 +589,7 @@ pub fn mount(_el: Element) {
             let lerp = s
                 .prev
                 .as_ref()
-                .filter(|(p, _)| p.positions.len() == curr.positions.len())
+                .filter(|(p, _)| p.sats.len() == curr.sats.len())
                 .map(|(p, p_at)| {
                     let span = if curr_at - p_at > 0.0 {
                         curr_at - p_at
@@ -637,26 +601,20 @@ pub fn mount(_el: Element) {
             sats.clear();
             astranis.clear();
             let (mask, show_a) = (band_mask.get(), show_astranis.get());
-            for (i, b) in curr.positions.iter().enumerate() {
-                let is_a = ASTRANIS_IDS.contains(&b.norad_id);
-                if (is_a && !show_a)
-                    || (!is_a && (mask >> band_index(b.altitude_km, b.inclination_deg)) & 1 == 0)
-                {
+            for (i, b) in curr.sats.iter().enumerate() {
+                if (b.astranis && !show_a) || (!b.astranis && (mask >> b.band) & 1 == 0) {
                     continue;
                 }
-                let (x, y, z) = match lerp {
+                let [x, y, z] = match lerp {
                     Some((p, t)) => {
-                        let a = p.positions[i];
-                        (
-                            a.x + (b.x - a.x) * t,
-                            a.y + (b.y - a.y) * t,
-                            a.z + (b.z - a.z) * t,
-                        )
+                        let a = p.sats[i].pos;
+                        std::array::from_fn(|k| a[k] + (b.pos[k] - a[k]) * t)
                     }
-                    None => (b.x, b.y, b.z),
+                    None => b.pos,
                 };
-                let c = color(b.altitude_km, b.inclination_deg, is_a);
-                (if is_a { &mut astranis } else { &mut sats }).extend([x, y, z, c[0], c[1], c[2]]);
+                let c = color(b.band, b.astranis);
+                (if b.astranis { &mut astranis } else { &mut sats })
+                    .extend([x, y, z, c[0], c[1], c[2]]);
             }
             renderer.borrow_mut().set_satellites(&sats, &astranis);
         }
