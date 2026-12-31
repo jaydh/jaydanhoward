@@ -101,6 +101,21 @@ jobs:
           # Keeps the PAT out of .git/config; scripts/lib.sh authenticates git.
           persist-credentials: false
           fetch-depth: 0
+      # Fail in seconds, before any model work, if the PAT can't push: a
+      # read-only token otherwise costs a whole builder step that is then
+      # thrown away at `git push` (#50). Run as root, like the checkout above.
+      - name: Token can push
+        timeout-minutes: 2
+        env:
+          GH_TOKEN: ${{ secrets.AGENT_GH_TOKEN }}
+        run: |
+          [ -n "$GH_TOKEN" ] || { echo "AGENT_GH_TOKEN not set; the step script will skip"; exit 0; }
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          # shellcheck disable=SC2016  # expanded by git's shell
+          git -c credential.helper= \
+            -c 'credential.helper=!f() { [ "$1" = get ] && printf "username=x-access-token\npassword=%s\n" "$GH_TOKEN"; }; f' \
+            push --dry-run origin HEAD:refs/heads/agent/token-check \
+            || { echo "::error::AGENT_GH_TOKEN cannot push to this repo (needs Contents: Read and write)"; exit 1; }
       - uses: ./.github/actions/sccache
         with:
           uid: "1002"
