@@ -26,8 +26,8 @@ use rayon::prelude::*;
 use serde_json::Value;
 use sgp4::{Constants, Elements};
 use sqlx::PgPool;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::RwLock;
 
@@ -38,13 +38,9 @@ const STEPS: usize = 288;
 const STEP_MS: f64 = STEP_MINUTES * 60_000.0;
 const TLE_TTL: Duration = Duration::from_secs(6 * 3600);
 const TICK: Duration = Duration::from_millis(1000);
-/// Default playback: 4 five-minute steps a second = 20 sim-minutes a second,
-/// a day in 72s. A low orbit moves ~76 degrees a step, so the widget's
-/// along-the-orbit interpolation between samples stays on the right side.
-pub const DEFAULT_STEPS: u32 = 4;
-/// Fastest speed: 40 sim-minutes a second, ~150 degrees of a low orbit per
-/// sample (interpolation goes wrong past 180).
-pub const MAX_STEPS: u32 = 8;
+/// Playback for a request without `i` (a tab from before the widget chose
+/// its own index): 4 five-minute steps a second = 20 sim-minutes a second.
+const DEFAULT_STEPS: u32 = 4;
 
 /// The grid index every replica shows at `now_ms`: a pure function of the
 /// wall clock, so polls that land on different replicas (the endpoint is
@@ -259,20 +255,64 @@ async fn refresh_and_cache(pool: &Option<PgPool>) -> Cache {
         .unwrap()
 }
 
+/// The current TLE set and the snapshots encoded from it so far. Playback
+/// (run/pause/speed) lives in each visitor's widget, which asks for a grid
+/// index (`?i=`); replicas share no playback state, so it doesn't matter
+/// which one answers.
 pub struct SatellitesRuntime {
-    pub running: Arc<AtomicBool>,
-    pub steps_per_tick: Arc<AtomicU32>,
-    /// The latest tick's encoded response body, shared by every request.
-    pub snapshot: Arc<RwLock<Bytes>>,
+    cache: RwLock<Option<Arc<Cache>>>,
+    /// Encoded snapshot per grid index, for the cache above (cleared when it
+    /// changes). At most STEPS entries of ~110 KB.
+    bodies: Mutex<HashMap<usize, Bytes>>,
 }
 
 impl SatellitesRuntime {
     pub fn new() -> Self {
         Self {
-            running: Arc::new(AtomicBool::new(true)),
-            steps_per_tick: Arc::new(AtomicU32::new(DEFAULT_STEPS)),
-            snapshot: Arc::new(RwLock::new(satellite_wire::encode(0.0, &[]).into())),
+            cache: RwLock::new(None),
+            bodies: Mutex::new(HashMap::new()),
         }
+    }
+
+    async fn publish(&self, cache: Cache) {
+        *self.cache.write().await = Some(Arc::new(cache));
+        self.bodies
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clear();
+    }
+
+    /// The encoded snapshot at grid index `index` (wrapped into the grid),
+    /// propagated on first request and kept until the TLE set changes.
+    async fn snapshot(&self, index: usize) -> Bytes {
+        let Some(cache) = self.cache.read().await.clone() else {
+            return satellite_wire::encode(0.0, &[]).into();
+        };
+        if cache.time_points.is_empty() {
+            return satellite_wire::encode(0.0, &[]).into();
+        }
+        let index = index % cache.time_points.len();
+        if let Some(body) = self
+            .bodies
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .get(&index)
+        {
+            return body.clone();
+        }
+        let for_encode = cache.clone();
+        let body: Bytes = tokio::task::spawn_blocking(move || encode_at(&for_encode, index))
+            .await
+            .unwrap_or_else(|_| satellite_wire::encode(0.0, &[]))
+            .into();
+        // Keep it only if the TLE set didn't change meanwhile.
+        if matches!(&*self.cache.read().await, Some(c) if Arc::ptr_eq(c, &cache)) {
+            self.bodies
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(index, body.clone());
+        }
+        body
     }
 }
 
@@ -282,22 +322,27 @@ impl Default for SatellitesRuntime {
     }
 }
 
-/// Spawns the shared background propagation loop: refreshes the real TLE
-/// set every 6h (same TTL as the real site), advances a real time index
-/// through the 288-point grid when running, and re-propagates every
-/// satellite's real position (rayon-parallel, same as conjunction.rs) once
-/// per tick — one computation shared by every connected client, not one per
-/// browser tab.
+fn encode_at(cache: &Cache, index: usize) -> Vec<u8> {
+    let time_ms = cache.time_points[index];
+    let positions: Vec<Sat> = cache
+        .sats
+        .par_iter()
+        .filter_map(|s| s.position_at(time_ms))
+        .collect();
+    satellite_wire::encode(time_ms, &positions)
+}
+
+/// Spawns the background loop that keeps the TLE set fresh: the last-known
+/// set from Postgres at startup, then a CelesTrak refetch every TLE_TTL
+/// (one replica refetches, the others re-read Postgres).
 pub fn spawn_background_loop(runtime: Arc<SatellitesRuntime>, pool: Option<PgPool>) {
     tokio::spawn(async move {
-        // A fresh pod otherwise blocks every /api/satellites response on an
-        // empty snapshot for as long as the live CelesTrak fetch takes
-        // (~44s observed in production) before its first real tick — real
-        // user impact, not just a cold-start curiosity (it chained straight
-        // into the page's LCP). Loading the last-known-good TLE set from
-        // Postgres first means a restart only pays that cost if genuinely
-        // nothing's cached yet or the cache has aged past TLE_TTL.
-        let mut cache = match &pool {
+        // A fresh pod otherwise answers every /api/satellites request with
+        // an empty snapshot for as long as the live CelesTrak fetch takes
+        // (~44s observed in production). Loading the last-known-good TLE set
+        // from Postgres first means a restart only pays that cost if nothing
+        // is cached yet or the cache has aged past TLE_TTL.
+        let cache = match &pool {
             Some(p) => match load_tle_cache(p, TLE_CACHE_GROUP).await {
                 Some((tles, fetched_at)) => {
                     tokio::task::spawn_blocking(move || build_cache_from_tles(tles, fetched_at))
@@ -308,66 +353,44 @@ pub fn spawn_background_loop(runtime: Arc<SatellitesRuntime>, pool: Option<PgPoo
             },
             None => refresh_and_cache(&pool).await,
         };
-        let mut index: usize = 0;
+        let mut fetched_at = cache.fetched_at;
+        runtime.publish(cache).await;
         let mut ticker = tokio::time::interval(TICK);
 
         loop {
             ticker.tick().await;
-
-            if Utc::now()
-                .signed_duration_since(cache.fetched_at)
+            let stale = Utc::now()
+                .signed_duration_since(fetched_at)
                 .to_std()
                 .unwrap_or(TLE_TTL)
-                > TLE_TTL
-            {
-                // 3 replicas share this one Postgres-backed cache with no
-                // coordination otherwise — without this claim, all 3 would
-                // independently notice the same staleness and each pay the
-                // ~44s live CelesTrak fetch, and any client polling
-                // /api/satellites during that window could land on a
-                // mid-refresh replica and see an empty response (the exact
-                // stall this cache was built to prevent in the first
-                // place — just recurring every TLE_TTL instead of every
-                // pod restart). Only the replica that wins the claim
-                // refetches; the others wait for it to land in Postgres
-                // and re-read from there instead.
-                if let Some(p) = &pool {
-                    if try_claim_tle_refresh(p).await {
-                        cache = refresh_and_cache(&pool).await;
-                        index = 0;
-                    } else {
-                        tokio::time::sleep(Duration::from_secs(5)).await;
-                        if let Some((tles, fetched_at)) = load_tle_cache(p, TLE_CACHE_GROUP).await {
-                            cache = tokio::task::spawn_blocking(move || {
-                                build_cache_from_tles(tles, fetched_at)
-                            })
-                            .await
-                            .unwrap();
-                            index = 0;
-                        }
+                > TLE_TTL;
+            if !stale {
+                continue;
+            }
+            // 3 replicas share one Postgres-backed TLE cache: only the one
+            // that wins the claim pays the ~44s CelesTrak fetch; the others
+            // wait for it to land in Postgres and re-read it.
+            let next = match &pool {
+                Some(p) if try_claim_tle_refresh(p).await => Some(refresh_and_cache(&pool).await),
+                Some(p) => {
+                    tokio::time::sleep(Duration::from_secs(5)).await;
+                    match load_tle_cache(p, TLE_CACHE_GROUP).await {
+                        Some((tles, at)) => Some(
+                            tokio::task::spawn_blocking(move || build_cache_from_tles(tles, at))
+                                .await
+                                .unwrap(),
+                        ),
+                        None => None,
                     }
-                } else {
-                    cache = refresh_and_cache(&pool).await;
-                    index = 0;
+                }
+                None => Some(refresh_and_cache(&pool).await),
+            };
+            if let Some(cache) = next {
+                if cache.fetched_at != fetched_at {
+                    fetched_at = cache.fetched_at;
+                    runtime.publish(cache).await;
                 }
             }
-
-            if runtime.running.load(Ordering::Relaxed) && !cache.time_points.is_empty() {
-                let steps = runtime.steps_per_tick.load(Ordering::Relaxed);
-                index = shared_index(Utc::now().timestamp_millis() as f64, steps)
-                    % cache.time_points.len();
-            }
-
-            let time_ms = cache.time_points.get(index).copied().unwrap_or(0.0);
-            let sats = &cache.sats;
-            let body = tokio::task::block_in_place(|| {
-                let positions: Vec<Sat> = sats
-                    .par_iter()
-                    .filter_map(|s| s.position_at(time_ms))
-                    .collect();
-                satellite_wire::encode(time_ms, &positions)
-            });
-            *runtime.snapshot.write().await = body.into();
         }
     });
 }
@@ -377,15 +400,31 @@ pub fn spawn_background_loop(runtime: Arc<SatellitesRuntime>, pool: Option<PgPoo
 /// 404** — 404s are logged as probe hits and would get that visitor blocked.
 /// (For the same reason the path didn't change: a new widget reaching an old
 /// replica mid-rollout gets its JSON, which just fails to decode.)
+/// The grid index a query asks for: `v=2&i=N` (the widget's own playback),
+/// or for plain `v=2` the shared wall-clock index. None without `v=2`.
+fn requested_index(query: Option<&str>, now_ms: f64) -> Option<usize> {
+    let mut v2 = false;
+    let mut index = None;
+    for pair in query?.split('&') {
+        match pair.split_once('=') {
+            Some(("v", "2")) => v2 = true,
+            Some(("i", n)) => index = n.parse::<usize>().ok().map(|i| i % STEPS),
+            _ => {}
+        }
+    }
+    v2.then(|| index.unwrap_or_else(|| shared_index(now_ms, DEFAULT_STEPS)))
+}
+
 pub async fn get_positions(
     State(runtime): State<Arc<SatellitesRuntime>>,
     RawQuery(query): RawQuery,
 ) -> Response {
     let no_store = (header::CACHE_CONTROL, "no-store");
-    if query.as_deref() != Some("v=2") {
+    let Some(index) = requested_index(query.as_deref(), Utc::now().timestamp_millis() as f64)
+    else {
         return (StatusCode::GONE, [no_store]).into_response();
-    }
-    let body = runtime.snapshot.read().await.clone();
+    };
+    let body = runtime.snapshot(index).await;
     (
         [no_store, (header::CONTENT_TYPE, "application/octet-stream")],
         body,
@@ -463,8 +502,26 @@ mod tests {
         // One second later it advances by the step count, wrapping the grid.
         let a = shared_index(t, 4);
         assert_eq!(shared_index(t + 1000.0, 4), (a + 4) % STEPS);
-        assert!(shared_index(t, MAX_STEPS) < STEPS);
+        assert!(shared_index(t, 8) < STEPS);
         assert_eq!(shared_index(-5.0, 4), 0);
+    }
+
+    #[test]
+    fn requested_index_reads_the_query() {
+        let t = 1_798_675_200_000.0;
+        assert_eq!(requested_index(Some("v=2&i=17"), t), Some(17));
+        assert_eq!(requested_index(Some("i=17&v=2"), t), Some(17));
+        assert_eq!(requested_index(Some("v=2&i=300"), t), Some(300 % STEPS));
+        assert_eq!(
+            requested_index(Some("v=2"), t),
+            Some(shared_index(t, DEFAULT_STEPS))
+        );
+        assert_eq!(
+            requested_index(Some("v=2&i=x"), t),
+            Some(shared_index(t, DEFAULT_STEPS))
+        );
+        assert_eq!(requested_index(Some("i=3"), t), None);
+        assert_eq!(requested_index(None, t), None);
     }
 
     #[test]
