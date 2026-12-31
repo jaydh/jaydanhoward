@@ -13,6 +13,9 @@ mod lighthouse;
 mod photography;
 mod prometheus_client;
 mod request_trace;
+// The widget decodes; the server only does in tests.
+#[allow(dead_code)]
+mod satellite_wire;
 mod satellites;
 mod security_audit;
 mod site_middleware;
