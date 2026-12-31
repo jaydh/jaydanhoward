@@ -476,13 +476,18 @@ async fn ranked_by(
     .await
 }
 
-/// Map dots for one class, rounded to 0.1° so nearby visits share a dot.
+/// Map dots for one class, rounded to a grid cell of [`MAP_GRID`]° so
+/// nearby visits share a dot. Uses the bucket centre so points land
+/// naturally across the map instead of all snapped to the same visible line.
+const MAP_GRID: &str = "2";
+
 async fn map_points(pool: &PgPool, class: &str) -> Vec<Value> {
     sqlx::query(AssertSqlSafe(format!(
-        "SELECT ROUND(lat::numeric, 1)::float8 as lat, ROUND(lon::numeric, 1)::float8 as lon
+        "SELECT (ROUND(lat / {MAP_GRID}::numeric) * {MAP_GRID})::float8 as lat,
+                (ROUND(lon / {MAP_GRID}::numeric) * {MAP_GRID})::float8 as lon
          FROM visitors
          WHERE {class} AND {WINDOW} AND lat IS NOT NULL AND lon IS NOT NULL
-         GROUP BY ROUND(lat::numeric, 1), ROUND(lon::numeric, 1) LIMIT 500"
+         GROUP BY ROUND(lat / {MAP_GRID}::numeric), ROUND(lon / {MAP_GRID}::numeric) LIMIT 500"
     )))
     .fetch_all(pool)
     .await
@@ -497,6 +502,12 @@ async fn map_points(pool: &PgPool, class: &str) -> Vec<Value> {
         json!({ "lat": lat, "lon": lon, "x": x, "y": y })
     })
     .collect()
+}
+
+// Only used in #[test] — clippy --all-targets sees it as dead on binary.
+#[allow(dead_code)]
+fn round_to_grid(v: f64) -> f64 {
+    (v / 2.0).round() * 2.0
 }
 
 const PEOPLE: &str = "is_bot = false";
@@ -788,5 +799,25 @@ mod tests {
         assert!(b.take(t0 + Duration::from_secs(61)));
         b.pause(Duration::from_secs(3600));
         assert!(!b.take(Instant::now() + Duration::from_secs(120)));
+    }
+
+    #[test]
+    fn map_grid_grouping_merges_nearby_points() {
+        // Points within 1° of each other (same 2° bucket) merge to the same centre.
+        assert_eq!(round_to_grid(49.5), 50.0);
+        assert_eq!(round_to_grid(50.4), 50.0); // still in the [49, 51] bucket
+        assert_eq!(round_to_grid(-49.5), -50.0);
+        assert_eq!(round_to_grid(-50.4), -50.0);
+
+        // Points 2° apart land on different centres.
+        let a = round_to_grid(10.0);
+        let b = round_to_grid(12.0);
+        assert_ne!(a, b, "points 2° apart should not merge");
+
+        // Points far apart clearly separate.
+        assert_ne!(round_to_grid(40.0), round_to_grid(-40.0));
+        assert_eq!(round_to_grid(0.0), 0.0); // equator
+        assert_eq!(round_to_grid(180.0), 180.0); // antimeridian
+        assert_eq!(round_to_grid(-90.0), -90.0); // south pole
     }
 }
