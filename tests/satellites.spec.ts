@@ -25,7 +25,7 @@ test('globe widget shows the count and time of a binary snapshot', async ({ page
   body.writeInt16LE(4000, 16); // x of a LEO satellite
   body.writeInt16LE(10000, 23); // x of an Astranis one, in GEO
   body.writeUInt8(0x84, 29);
-  await page.route(/\/api\/satellites\?v=2$/, route =>
+  await page.route(/\/api\/satellites\?v=2(&i=\d+)?$/, route =>
     route.fulfill({ contentType: 'application/octet-stream', body }),
   );
 

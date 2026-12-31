@@ -1,10 +1,10 @@
 //! 3D satellite globe (Foster widget): WebGL2 earth, equator, pole axis and
 //! one point per tracked satellite, colored by orbit band, with drag/zoom
 //! camera, preset views and band filters. Positions come from the server's
-//! shared SGP4 snapshot (`GET /api/satellites?v=2`, polled once a second while
-//! on screen) and are interpolated between the two latest samples for smooth
-//! motion. Run/pause and speed live in the shared "satellites" Foster
-//! machine this widget sits inside.
+//! SGP4 snapshots (`GET /api/satellites?v=2&i=N`, one point of the 24h grid,
+//! polled once a second while on screen and running) and are interpolated
+//! along each orbit between the two latest samples. Run/pause and speed are
+//! this visitor's own: the widget picks the grid index it asks for.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -46,6 +46,17 @@ void main() {
 }"#;
 
 const POLL_MS: i32 = 1000;
+/// Points in the server's 24h grid (5-minute steps).
+const GRID: usize = 288;
+/// Grid steps per poll, slowest to fastest: 5, 10, 20 and 40 sim-minutes a
+/// second. Past 40 a low orbit turns more than half way between samples and
+/// no interpolation can follow it.
+const SPEEDS: [usize; 4] = [1, 2, 4, 8];
+const DEFAULT_SPEED: usize = 2;
+
+fn speed_label(steps: usize) -> String {
+    format!("{}m/s", steps * 5)
+}
 /// Interpolate only between samples at most this far apart in sim time
 /// (the server's fastest speed is 40 sim-minutes a second). A bigger gap or
 /// a step backwards (the 24h grid wrapping, a TLE refresh) snaps instead.
@@ -396,13 +407,13 @@ fn now() -> f64 {
     window().performance().map(|p| p.now()).unwrap_or(0.0)
 }
 
-async fn fetch_snapshot() -> Result<Snapshot, JsValue> {
+async fn fetch_snapshot(index: usize) -> Result<Snapshot, JsValue> {
     // Never through the HTTP cache: mid-rollout an old replica answers with
     // JSON marked cacheable for a day.
     let init = web_sys::RequestInit::new();
     init.set_cache(web_sys::RequestCache::NoStore);
     let resp: web_sys::Response = wasm_bindgen_futures::JsFuture::from(
-        window().fetch_with_str_and_init("/api/satellites?v=2", &init),
+        window().fetch_with_str_and_init(&format!("/api/satellites?v=2&i={index}"), &init),
     )
     .await?
     .dyn_into()?;
@@ -460,7 +471,7 @@ fn hold_repeat(button: &Element, f: Rc<dyn Fn()>) {
 pub fn mount(_el: Element) {
     let canvas: HtmlCanvasElement = by_id("sat-canvas");
     let root: Element = canvas
-        .closest("[fx-machine]")
+        .closest(".sat-box")
         .ok()
         .flatten()
         .unwrap_or_else(|| canvas.clone().into());
@@ -563,20 +574,63 @@ pub fn mount(_el: Element) {
         on_visibility(&root, move |v| visible.set(v));
     }
 
-    // Poll the shared server snapshot while on screen.
+    // Playback: this visitor's own. Start where the wall clock puts the
+    // default speed, so a first look lands somewhere in the day.
+    let running = Rc::new(Cell::new(true));
+    let paused_at: Rc<Cell<Option<f64>>> = Rc::new(Cell::new(None));
+    let speed = Rc::new(Cell::new(DEFAULT_SPEED));
+    let index = Rc::new(Cell::new(
+        ((js_sys::Date::now() / 1000.0) as usize).wrapping_mul(SPEEDS[DEFAULT_SPEED]) % GRID,
+    ));
+    {
+        let (running, paused_at) = (running.clone(), paused_at.clone());
+        on::<web_sys::MouseEvent>(&by_id::<Element>("sat-run"), "click", move |_| {
+            let run = !running.get();
+            running.set(run);
+            paused_at.set(if run { None } else { Some(now()) });
+            by_id::<HtmlElement>("sat-run").set_text_content(Some(if run {
+                "Pause"
+            } else {
+                "Run"
+            }));
+        });
+    }
+    for (id, delta) in [("sat-speed-down", -1i32), ("sat-speed-up", 1)] {
+        let speed = speed.clone();
+        on::<web_sys::MouseEvent>(&by_id::<Element>(id), "click", move |_| {
+            let next = (speed.get() as i32 + delta).clamp(0, SPEEDS.len() as i32 - 1) as usize;
+            speed.set(next);
+            by_id::<HtmlElement>("sat-speed-label")
+                .set_text_content(Some(&speed_label(SPEEDS[next])));
+        });
+    }
+    by_id::<HtmlElement>("sat-speed-label")
+        .set_text_content(Some(&speed_label(SPEEDS[DEFAULT_SPEED])));
+
+    // Poll while on screen and running, one grid step group per second.
     let samples = Rc::new(RefCell::new(Samples {
         prev: None,
         curr: None,
     }));
     {
         let (samples, visible) = (samples.clone(), visible.clone());
+        let (running, speed, index) = (running.clone(), speed.clone(), index.clone());
+        let first = Cell::new(true);
         let poll = Closure::<dyn FnMut()>::new(move || {
             if !visible.get() {
                 return; // off screen: skip the fetch
             }
+            if first.get() {
+                first.set(false); // fetch where we are before moving on
+            } else if running.get() {
+                index.set((index.get() + SPEEDS[speed.get()]) % GRID);
+            } else if samples.borrow().curr.is_some() {
+                return; // paused: keep the last snapshot
+            }
             let samples = samples.clone();
+            let at = index.get();
             wasm_bindgen_futures::spawn_local(async move {
-                match fetch_snapshot().await {
+                match fetch_snapshot(at).await {
                     Ok(snap) if !snap.sats.is_empty() => {
                         by_id::<HtmlElement>("sat-count")
                             .set_text_content(Some(&snap.sats.len().to_string()));
@@ -611,6 +665,8 @@ pub fn mount(_el: Element) {
             return 250;
         }
         let s = samples.borrow();
+        // Paused: hold the frame shown at the moment of pausing.
+        let t_now = paused_at.get().unwrap_or_else(now);
         if let Some((curr, curr_at)) = &s.curr {
             // Interpolate along each orbit between the two latest samples
             // (same satellite order), extrapolating up to 30% past the latest.
@@ -627,7 +683,7 @@ pub fn mount(_el: Element) {
                     } else {
                         POLL_MS as f64
                     };
-                    (p, ((now() - curr_at) / span).min(1.3) as f32)
+                    (p, ((t_now - curr_at) / span).min(1.3) as f32)
                 });
             sats.clear();
             astranis.clear();
