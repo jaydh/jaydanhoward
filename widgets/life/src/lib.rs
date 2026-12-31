@@ -414,8 +414,6 @@ pub fn mount(widget: Element) {
                 s.running = visible;
                 if visible && !s.started {
                     s.started = true;
-                    canvas.set_width(canvas.client_width().max(1) as u32);
-                    canvas.set_height(canvas.client_height().max(1) as u32);
                     match LifeGl::new(&canvas) {
                         Ok(r) => {
                             r.randomize(s.probability);
@@ -436,19 +434,18 @@ pub fn mount(widget: Element) {
         if !s.visible || s.renderer.is_none() {
             return 250; // off screen: poll cheaply until visible again
         }
-        let (cw, ch) = (canvas.client_width().max(1), canvas.client_height().max(1));
-        if canvas.width() != cw as u32 || canvas.height() != ch as u32 {
-            canvas.set_width(cw as u32);
-            canvas.set_height(ch as u32);
-        }
+        let size = fit_canvas(&canvas);
         if s.running && ts - s.last_step >= s.interval_ms {
             s.renderer.as_mut().unwrap().step();
             s.last_step = ts;
         }
-        s.renderer
-            .as_ref()
-            .unwrap()
-            .draw(cw, ch, dark_mode(), zoom.get(), center.get());
+        s.renderer.as_ref().unwrap().draw(
+            size.width,
+            size.height,
+            dark_mode(),
+            zoom.get(),
+            center.get(),
+        );
         0
     });
 }

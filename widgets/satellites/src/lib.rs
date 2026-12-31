@@ -24,9 +24,11 @@ out vec3 vColor;
 uniform mat4 uModelViewMatrix;
 uniform mat4 uProjectionMatrix;
 uniform float u_point_size;
+uniform vec2 u_offset;
 void main() {
     vColor = color;
     gl_Position = uProjectionMatrix * uModelViewMatrix * vec4(position, 1.0);
+    gl_Position.xy += u_offset * gl_Position.w;
     gl_PointSize = u_point_size;
 }"#;
 
@@ -155,6 +157,20 @@ fn look_at(eye: [f32; 3]) -> [f32; 16] {
         -dot(z, eye),
         1.,
     ]
+}
+
+/// WebGL lines are one backing pixel wide (`lineWidth` is ignored almost
+/// everywhere), so a line `scale` pixels wide is drawn as passes shifted by at
+/// most a pixel: these offsets, in backing pixels, on each axis.
+fn line_offsets(scale: f32) -> Vec<f32> {
+    let passes = scale.ceil().max(1.0) as u32;
+    if passes == 1 {
+        return vec![0.0];
+    }
+    let spread = scale - 1.0;
+    (0..passes)
+        .map(|i| spread * (i as f32 / (passes - 1) as f32 - 0.5))
+        .collect()
 }
 
 struct Renderer {
@@ -313,8 +329,9 @@ impl Renderer {
         self.counts = ((sats.len() / 6) as i32, (astranis.len() / 6) as i32);
     }
 
-    fn render(&mut self, aspect: f32) {
+    fn render(&mut self, size: &CanvasSize) {
         let gl = &self.gl;
+        gl.viewport(0, 0, size.width, size.height);
         gl.clear(Gl::COLOR_BUFFER_BIT | Gl::DEPTH_BUFFER_BIT);
         gl.use_program(Some(&self.prog));
         if self.auto_rotate {
@@ -330,10 +347,12 @@ impl Renderer {
         gl.uniform_matrix4fv_with_f32_array(
             u("uProjectionMatrix").as_ref(),
             false,
-            &perspective(45.0, aspect, 0.1, 100.0),
+            &perspective(45.0, size.width as f32 / size.height as f32, 0.1, 100.0),
         );
         gl.uniform_matrix4fv_with_f32_array(u("uModelViewMatrix").as_ref(), false, &look_at(eye));
         let point_size = u("u_point_size");
+        let offset = u("u_offset");
+        gl.uniform2f(offset.as_ref(), 0.0, 0.0);
         let pos_loc = gl.get_attrib_location(&self.prog, "position") as u32;
         let col_loc = gl.get_attrib_location(&self.prog, "color") as u32;
         let bind = |buf: &WebGlBuffer| {
@@ -347,21 +366,32 @@ impl Renderer {
         bind(&self.earth.0);
         gl.bind_buffer(Gl::ELEMENT_ARRAY_BUFFER, Some(&self.earth.1));
         gl.draw_elements_with_i32(Gl::TRIANGLES, self.earth.2, Gl::UNSIGNED_SHORT, 0);
-        gl.line_width(2.0);
-        bind(&self.equator.0);
-        gl.draw_arrays(Gl::LINE_STRIP, 0, self.equator.1);
-        bind(&self.pole_axis);
-        gl.draw_arrays(Gl::LINE_STRIP, 0, 3);
-        gl.uniform1f(point_size.as_ref(), 8.0);
+        let offsets = line_offsets(size.scale);
+        for (buf, vertices) in [(&self.equator.0, self.equator.1), (&self.pole_axis, 3)] {
+            bind(buf);
+            for &dx in &offsets {
+                for &dy in &offsets {
+                    gl.uniform2f(
+                        offset.as_ref(),
+                        2.0 * dx / size.width as f32,
+                        2.0 * dy / size.height as f32,
+                    );
+                    gl.draw_arrays(Gl::LINE_STRIP, 0, vertices);
+                }
+            }
+        }
+        gl.uniform2f(offset.as_ref(), 0.0, 0.0);
+        // Point sizes are in CSS pixels, scaled to backing pixels.
+        gl.uniform1f(point_size.as_ref(), 8.0 * size.scale);
         bind(&self.pole_tips);
         gl.draw_arrays(Gl::POINTS, 0, 2);
         if self.counts.0 > 0 {
-            gl.uniform1f(point_size.as_ref(), 2.0);
+            gl.uniform1f(point_size.as_ref(), 2.0 * size.scale);
             bind(&self.sats);
             gl.draw_arrays(Gl::POINTS, 0, self.counts.0);
         }
         if self.counts.1 > 0 {
-            gl.uniform1f(point_size.as_ref(), 5.0);
+            gl.uniform1f(point_size.as_ref(), 5.0 * size.scale);
             bind(&self.astranis);
             gl.draw_arrays(Gl::POINTS, 0, self.counts.1);
         }
@@ -442,8 +472,6 @@ pub fn mount(_el: Element) {
         .ok()
         .flatten()
         .unwrap_or_else(|| canvas.clone().into());
-    canvas.set_width(canvas.client_width().max(1) as u32);
-    canvas.set_height(600);
     let renderer = match Renderer::new(&canvas) {
         Ok(r) => Rc::new(RefCell::new(r)),
         Err(e) => {
@@ -632,8 +660,7 @@ pub fn mount(_el: Element) {
             }
             renderer.borrow_mut().set_satellites(&sats, &astranis);
         }
-        let aspect = canvas.width() as f32 / canvas.height().max(1) as f32;
-        renderer.borrow_mut().render(aspect);
+        renderer.borrow_mut().render(&fit_canvas(&canvas));
         0
     });
 }
