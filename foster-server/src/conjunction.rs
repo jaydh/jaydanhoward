@@ -381,27 +381,55 @@ pub fn screening_view(v: &Value) -> Value {
         "failed" => v["error"].as_str().unwrap_or("failed").to_string(),
         _ => String::new(),
     };
-    let events: Vec<Value> = v["events"]
+    // One table row per event, closest first, capped: the whole context is
+    // re-sent every 2s while someone watches.
+    let mut sorted: Vec<&Value> = v["events"]
         .as_array()
-        .map(Vec::as_slice)
-        .unwrap_or(&[])
-        .iter()
-        .map(|e| {
-            serde_json::json!({
-                "text": format!(
-                    "{} vs {} — {:.1} km",
-                    e["sat_a"].as_str().unwrap_or(""),
-                    e["sat_b"].as_str().unwrap_or(""),
-                    e["miss_distance_km"].as_f64().unwrap_or(0.0),
-                ),
-            })
-        })
-        .collect();
+        .map(|a| a.iter().collect())
+        .unwrap_or_default();
+    sorted.sort_by(|a, b| {
+        let miss = |e: &Value| e["miss_distance_km"].as_f64().unwrap_or(f64::MAX);
+        miss(a).total_cmp(&miss(b))
+    });
+    let events: Vec<Value> = sorted.into_iter().take(MAX_ROWS).map(event_row).collect();
     let mut view = serde_json::json!({ "status": status, "stats": stats, "events": events });
     if status == "running" {
         view["busy"] = Value::String(String::new());
     }
     view
+}
+
+/// Most events shown in the table.
+const MAX_ROWS: usize = 50;
+
+/// A table row: preformatted cells plus a risk level for styling
+/// (`high` under 1 km, `elevated` under 5 km, else `low`).
+fn event_row(e: &Value) -> Value {
+    let miss = e["miss_distance_km"].as_f64().unwrap_or(0.0);
+    let tca = e["tca_unix_ms"]
+        .as_f64()
+        .and_then(|ms| chrono::DateTime::from_timestamp_millis(ms as i64))
+        .map(|t| t.format("%b %d %H:%M:%S UTC").to_string())
+        .unwrap_or_else(|| "—".to_string());
+    let vel = e["rel_velocity_km_s"]
+        .as_f64()
+        .map(|v| format!("{v:.2}"))
+        .unwrap_or_else(|| "—".to_string());
+    let risk = if miss < 1.0 {
+        "high"
+    } else if miss < 5.0 {
+        "elevated"
+    } else {
+        "low"
+    };
+    serde_json::json!({
+        "tca": tca,
+        "sat_a": e["sat_a"].as_str().unwrap_or(""),
+        "sat_b": e["sat_b"].as_str().unwrap_or(""),
+        "miss": format!("{miss:.2}"),
+        "vel": vel,
+        "risk": risk,
+    })
 }
 
 /// Real, previously-completed screenings from the DB (for initial page load
@@ -420,7 +448,7 @@ pub async fn latest_from_db(pool: &PgPool) -> Value {
         Some(r) => {
             use sqlx::Row;
             let id: i64 = r.try_get("id").unwrap_or(0);
-            let events = sqlx::query("SELECT sat_a, sat_b, tca_unix_ms, miss_distance_km, rel_velocity_km_s FROM conjunction_events WHERE screening_id = $1 ORDER BY tca_unix_ms LIMIT 20")
+            let events = sqlx::query("SELECT sat_a, sat_b, tca_unix_ms, miss_distance_km, rel_velocity_km_s FROM conjunction_events WHERE screening_id = $1 ORDER BY miss_distance_km LIMIT 50")
                 .bind(id)
                 .fetch_all(pool)
                 .await
@@ -432,6 +460,8 @@ pub async fn latest_from_db(pool: &PgPool) -> Value {
                         "sat_a": e.try_get::<String,_>("sat_a").unwrap_or_default(),
                         "sat_b": e.try_get::<String,_>("sat_b").unwrap_or_default(),
                         "miss_distance_km": e.try_get::<f32,_>("miss_distance_km").unwrap_or(0.0),
+                        "tca_unix_ms": e.try_get::<f64,_>("tca_unix_ms").ok(),
+                        "rel_velocity_km_s": e.try_get::<f32,_>("rel_velocity_km_s").ok(),
                     })
                 })
                 .collect();
@@ -445,5 +475,47 @@ pub async fn latest_from_db(pool: &PgPool) -> Value {
             })
         }
         None => serde_json::json!({ "status": "idle" }),
+    }
+}
+
+#[cfg(test)]
+mod view_tests {
+    use super::*;
+
+    #[test]
+    fn events_become_sorted_table_rows() {
+        let v = serde_json::json!({
+            "status": "complete", "events_found": 3, "pairs_after_hoots": 9,
+            "total_pairs": 99, "elapsed_ms": 5,
+            "events": [
+                {"sat_a": "A", "sat_b": "B", "miss_distance_km": 7.5, "tca_unix_ms": 1_798_675_200_000.0, "rel_velocity_km_s": 11.234},
+                {"sat_a": "C", "sat_b": "D", "miss_distance_km": 0.42},
+                {"sat_a": "E", "sat_b": "F", "miss_distance_km": 3.0},
+            ],
+        });
+        let rows = screening_view(&v)["events"].as_array().unwrap().clone();
+        let col = |k: &str| {
+            rows.iter()
+                .map(|r| r[k].as_str().unwrap().to_string())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(col("sat_a"), ["C", "E", "A"]);
+        assert_eq!(col("risk"), ["high", "elevated", "low"]);
+        assert_eq!(col("miss"), ["0.42", "3.00", "7.50"]);
+        assert_eq!(rows[2]["tca"], "Dec 31 00:00:00 UTC");
+        assert_eq!(rows[2]["vel"], "11.23");
+        assert_eq!(rows[0]["tca"], "—");
+    }
+
+    #[test]
+    fn rows_are_capped() {
+        let events: Vec<Value> = (0..80)
+            .map(|i| serde_json::json!({"sat_a": "A", "sat_b": "B", "miss_distance_km": f64::from(i) / 10.0}))
+            .collect();
+        let v = serde_json::json!({"status": "running", "events": events});
+        assert_eq!(
+            screening_view(&v)["events"].as_array().unwrap().len(),
+            MAX_ROWS
+        );
     }
 }
