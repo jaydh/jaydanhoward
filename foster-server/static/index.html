@@ -323,8 +323,27 @@
       border-radius: 0.375rem; padding: 0.5rem 1rem; cursor: pointer; font: inherit; margin-bottom: 0.75rem;
     }
     #conjunction-start:hover { border-color: var(--accent); color: var(--accent); }
-    #conjunction-events { margin-top: 0.75rem; padding-left: 1.25rem; }
-    #conjunction-events li { color: var(--text-light); font-size: 0.9rem; margin-bottom: 0.35rem; }
+    /* Conjunction results: a grid "table" (Foster's fx-for templates are
+       parsed inside a div, where a bare <tr> would be dropped). */
+    .conj-table { margin-top: 1rem; border: 1px solid var(--border); border-radius: 0.4rem; overflow: hidden; font-size: 0.8rem; }
+    .conj-body { max-height: 22rem; overflow-y: auto; }
+    .conj-row {
+      display: grid; grid-template-columns: minmax(11rem, 1.3fr) minmax(8rem, 1.5fr) minmax(8rem, 1.5fr) 6rem 7rem;
+      gap: 0.75rem; padding: 0.45rem 0.9rem; border-top: 1px solid var(--border); align-items: center;
+      font-family: var(--mono, ui-monospace, monospace);
+    }
+    .conj-row span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .conj-head { border-top: none; background: var(--pill, var(--border)); color: var(--text-light); font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.06em; }
+    .conj-row .num { text-align: right; }
+    .conj-row[data-risk="high"] .conj-miss { color: #f87171; font-weight: 600; }
+    .conj-row[data-risk="elevated"] .conj-miss { color: #fbbf24; }
+    html:not(.dark) .conj-row[data-risk="high"] .conj-miss { color: #b91c1c; }
+    html:not(.dark) .conj-row[data-risk="elevated"] .conj-miss { color: #a16207; }
+    .conj-body .conj-row:hover { background: var(--pill, transparent); }
+    @media (max-width: 720px) {
+      .conj-table { overflow-x: auto; }
+      .conj-row { min-width: 40rem; }
+    }
 
     .sat-box { display: flex; flex-direction: column; gap: 0.75rem; }
     .sat-canvas-wrap { position: relative; width: 100%; background: linear-gradient(to bottom right, #111827, #000); border-radius: 0.75rem; overflow: hidden; }
@@ -998,7 +1017,14 @@
       <button id="conjunction-start" fx-on="click->start" fx-bind-attr="disabled=ctx:busy">Screen</button>
       <div>Status: <span class="screening-status" fx-text="status">idle</span></div>
       <div style="margin-top:0.5rem;font-size:0.85rem;color:var(--text-light);" fx-text="stats"></div>
-      <ul fx-for="events"><li style="display:none" fx-field="text"></li></ul>
+      <div class="conj-table" role="table" aria-label="Closest approaches, nearest first">
+        <div class="conj-row conj-head" role="row">
+          <span role="columnheader">Closest approach</span><span role="columnheader">Object A</span>
+          <span role="columnheader">Object B</span><span role="columnheader" class="num">Miss (km)</span>
+          <span role="columnheader" class="num">Rel. vel (km/s)</span>
+        </div>
+        <div class="conj-body" role="rowgroup" fx-for="events"><div class="conj-row" role="row" style="display:none" fx-bind-attr="data-risk=item:risk"><span role="cell" fx-field="tca"></span><span role="cell" fx-field="sat_a"></span><span role="cell" fx-field="sat_b"></span><span role="cell" class="num conj-miss" fx-field="miss"></span><span role="cell" class="num" fx-field="vel"></span></div></div>
+      </div>
     </div><!-- /fx-machine=conjunction -->
   </main>
 

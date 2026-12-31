@@ -27,8 +27,8 @@ test('conjunction events do not flash after loading completes', async ({ page })
     test.skip(true, 'Conjunction screening did not start — CelesTrak unreachable in this environment');
   }
 
-  // Rendered fx-for rows carry data-fx-item (the hidden template <li> doesn't).
-  const events = page.locator('[fx-machine="conjunction"] li[data-fx-item]');
+  // Rendered fx-for rows carry data-fx-item (the hidden template row doesn't).
+  const events = page.locator('[fx-machine="conjunction"] .conj-body [role="row"][data-fx-item]');
   // The screening runs on live CelesTrak data: when it is slow or returns
   // nothing, there is nothing to flash-test either (until #82 gives this a
   // fixed payload), so skip as above rather than fail unrelated changes.
