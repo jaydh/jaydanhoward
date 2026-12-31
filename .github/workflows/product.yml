@@ -95,7 +95,7 @@ jobs:
           install -m 0755 "$(readlink -f /home/agent/.local/bin/claude)" /usr/local/bin/claude
       # Always main: PR-triggered runs would otherwise run the PR's own copy
       # of these scripts with the secrets (and could approve themselves).
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
           token: ${{ secrets.AGENT_GH_TOKEN }}
