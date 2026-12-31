@@ -65,7 +65,7 @@ jobs:
       CARGO_BUILD_JOBS: "4"
       RUST_TEST_THREADS: "4"
     steps:
-      - uses: jaydh/ci/loop-setup@ccae47e5e27ef5ee6344ced2d1c71efef89314ce # v1.2.0
+      - uses: jaydh/ci/loop-setup@2b86415135f353f40221127bf40770ecc02ba4ed # v1.4.0
         timeout-minutes: 15
         with:
           rust-targets: wasm32-unknown-unknown
@@ -79,7 +79,7 @@ jobs:
           # Keeps the PAT out of .git/config; the loop scripts authenticate git.
           persist-credentials: false
           fetch-depth: 0
-      - uses: jaydh/ci/sccache@ccae47e5e27ef5ee6344ced2d1c71efef89314ce # v1.2.0
+      - uses: jaydh/ci/sccache@2b86415135f353f40221127bf40770ecc02ba4ed # v1.4.0
         with:
           uid: "1002"
       - name: Cache
@@ -92,7 +92,7 @@ jobs:
           restore-keys: |
             agent-crates-v2-
             crates-v2-
-      - uses: jaydh/ci/loop@ccae47e5e27ef5ee6344ced2d1c71efef89314ce # v1.2.0
+      - uses: jaydh/ci/loop@2b86415135f353f40221127bf40770ecc02ba4ed # v1.4.0
         with:
           role: product
           logs-name: ${{ format('product-logs-{0}-{1}', github.run_id, matrix.slot) }}
