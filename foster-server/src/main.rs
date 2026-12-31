@@ -198,11 +198,15 @@ async fn main() {
     // Shared: there's one screening job for everyone, so every viewer sees
     // the same status. "start" kicks off the background job; a feed (below)
     // pushes its status every 2s while someone is watching.
+    let conjunction_last = conjunction::latest_from_db(&pg_pool).await;
     let conjunction_state = conjunction::ConjunctionAppState {
         screening: conjunction::initial_state(),
         pool: pg_pool.clone(),
+        last: Arc::new(tokio::sync::RwLock::new(conjunction_last.clone())),
     };
-    let conjunction_last = Arc::new(conjunction::latest_from_db(&pg_pool).await);
+    // Re-reads the newest screening every minute and screens again once a
+    // day (one replica claims each run).
+    conjunction::spawn_auto_screening(conjunction_state.clone());
     let conjunction_machine = {
         let state = conjunction_state.clone();
         MachineBuilder::new(
@@ -386,8 +390,7 @@ async fn main() {
     };
     let conjunction_feed = every(2).then(move |_| {
         let state = conjunction_state.clone();
-        let last = conjunction_last.clone();
-        async move { conjunction::screening_view(&conjunction::current(&state, &last).await) }
+        async move { conjunction::screening_view(&conjunction::current(&state).await) }
     });
 
     let app = foster_server::Foster::new(machines)
