@@ -477,23 +477,27 @@
     main button:disabled { opacity: 0.5; cursor: default; }
     footer { border-top: none; font-family: var(--mono); font-size: 0.75rem; }
 
-    /* Photography: a strip that drifts along on its own (see the script at
-       the end); scroll or swipe it, or use the arrows. */
+    /* Photography: a marquee that drifts continuously (see the script at
+       the end). The rendered strip is followed by a copy so the loop is
+       seamless; scroll or swipe it, or use the arrows. */
     .photo-head { display: flex; align-items: center; justify-content: space-between; gap: 1rem; }
     .photo-head p { margin: 0; }
     .photo-nav { display: flex; gap: 0.5rem; }
-    .photo-strip {
-      display: flex; gap: 1rem; overflow-x: auto; scroll-snap-type: x proximity; scrollbar-width: none;
-      margin-top: 1.5rem; padding-bottom: 0.25rem; overscroll-behavior-x: contain;
+    .photo-marquee {
+      display: flex; gap: 0.75rem; overflow-x: auto; scrollbar-width: none; margin-top: 1.5rem;
+      overscroll-behavior-x: contain;
+      -webkit-mask-image: linear-gradient(90deg, transparent, #000 3%, #000 97%, transparent);
+              mask-image: linear-gradient(90deg, transparent, #000 3%, #000 97%, transparent);
     }
-    .photo-strip::-webkit-scrollbar { display: none; }
+    .photo-marquee::-webkit-scrollbar { display: none; }
+    .photo-strip { display: flex; gap: 0.75rem; flex: none; margin: 0; }
     .photo-strip .photo-tile {
-      flex: 0 0 auto; height: clamp(15rem, 42vh, 26rem); min-width: 10rem; aspect-ratio: auto;
-      border-radius: 0.4rem; scroll-snap-align: start;
+      flex: 0 0 auto; height: clamp(8rem, 19vh, 12rem); min-width: 5rem; aspect-ratio: auto;
+      border-radius: 0.35rem;
     }
     .photo-strip .photo-tile:hover { transform: none; box-shadow: none; }
     .photo-strip .photo-thumb { width: auto; height: 100%; transition: transform 0.4s; }
-    .photo-strip .photo-tile:hover .photo-thumb { transform: scale(1.03); }
+    .photo-strip .photo-tile:hover .photo-thumb { transform: scale(1.04); }
 
     /* Wide screens: the nav is a slim fixed rail on the left. */
     @media (min-width: 1024px) {
@@ -511,6 +515,7 @@
       .utc-clock { width: 100%; padding-bottom: 0.25rem; }
       .contact-menu { top: auto; bottom: 100%; left: 0; right: auto; margin: 0 0 0.5rem; }
       main { padding-left: 4rem; padding-right: 4rem; }
+      .photo-marquee { margin-left: -4rem; margin-right: -4rem; }
     }
     /* Narrow screens: a compact top bar whose links scroll sideways. */
     @media (max-width: 1023.98px) {
@@ -524,6 +529,7 @@
       .nav-links a.active::after { left: 0; right: 0.8rem; }
       .nav-foot { margin-left: auto; }
       .utc-clock { display: none; }
+      .photo-marquee { margin-left: -2rem; margin-right: -2rem; }
       main { padding-top: 3.5rem; padding-bottom: 3.5rem; }
     }
     /* Smallest phones: tighten the first row so the name fits beside the buttons. */
@@ -1173,6 +1179,7 @@
       </div>
     </div>
     <div fx-machine="photography">
+      <div class="photo-marquee" id="photo-marquee">
       <div class="photo-grid photo-strip" id="photo-strip" fx-for="photos">
         <div class="photo-tile" fx-on="click->open">
           <img class="photo-thumb" alt="" loading="lazy" decoding="async" fx-bind-attr="src=item:thumb_url alt=item:name" />
@@ -1180,6 +1187,8 @@
             <span><svg viewBox="0 0 24 24"><path d="M12 4.5C7 4.5 2.73 7.61 1 12c1.73 4.39 6 7.5 11 7.5s9.27-3.11 11-7.5c-1.73-4.39-6-7.5-11-7.5zM12 17c-2.76 0-5-2.24-5-5s2.24-5 5-5 5 2.24 5 5-2.24 5-5 5zm0-8c-1.66 0-3 1.34-3 3s1.34 3 3 3 3-1.34 3-3-1.34-3-3-3z"/></svg></span>
           </div>
         </div>
+      </div>
+      <div class="photo-strip" id="photo-strip-copy" aria-hidden="true"></div>
       </div>
       <div fx-if='{"field":"photos","op":"eq","value":[]}' class="photo-empty">No photos returned right now.</div>
       <div fx-show="viewing">
@@ -1227,45 +1236,87 @@
   init({ module_or_path: '/pkg/foster_client_bg.wasm?v=__PKG_V__' });
 </script>
 <script>
-  // UTC clock in the nav, and the Photography strip's slow drift: it
-  // advances one photo every few seconds while on screen, wraps at the end,
-  // and holds still while hovered, focused, touched, hidden, with the photo
-  // viewer open, or when the visitor prefers reduced motion.
+  // UTC clock in the nav, and the Photography marquee: it drifts at a
+  // steady pace while on screen, looping seamlessly through a copy of the
+  // photos, and holds still while hovered, focused, touched, just after a
+  // manual scroll, in a hidden tab, with the photo viewer open, or when the
+  // visitor prefers reduced motion.
   (function () {
     var clock = document.getElementById('utc-clock');
     if (clock) {
       var tick = function () { clock.textContent = new Date().toISOString().slice(11, 19) + ' UTC'; };
       tick(); setInterval(tick, 1000);
     }
+    var box = document.getElementById('photo-marquee');
     var strip = document.getElementById('photo-strip');
-    if (!strip) return;
+    var copy = document.getElementById('photo-strip-copy');
+    if (!box || !strip || !copy) return;
     var reduce = window.matchMedia('(prefers-reduced-motion: reduce)');
-    var held = false, visible = false, lastManual = 0;
-    var step = function (dir) {
-      var tiles = strip.children, x = strip.scrollLeft, target = null;
-      if (!tiles.length) return;
-      if (dir > 0) {
-        for (var i = 0; i < tiles.length; i++) if (tiles[i].offsetLeft - strip.offsetLeft > x + 4) { target = tiles[i]; break; }
-        if (!target || x + strip.clientWidth >= strip.scrollWidth - 4) { strip.scrollTo({ left: 0, behavior: 'smooth' }); return; }
-      } else {
-        for (var k = tiles.length - 1; k >= 0; k--) if (tiles[k].offsetLeft - strip.offsetLeft < x - 4) { target = tiles[k]; break; }
-        if (!target) { strip.scrollTo({ left: strip.scrollWidth, behavior: 'smooth' }); return; }
-      }
-      strip.scrollTo({ left: target.offsetLeft - strip.offsetLeft, behavior: 'smooth' });
+    var SPEED = 28; // px per second
+    var held = false, visible = false, holdUntil = 0, pos = 0, last = 0, wrote = -1;
+
+    // Keep the copy in step with what Foster rendered (rows carry
+    // data-fx-item; the hidden template doesn't).
+    var syncQueued = false;
+    var sync = function () {
+      syncQueued = false;
+      var rows = strip.querySelectorAll(':scope > [data-fx-item]');
+      copy.replaceChildren.apply(copy, Array.prototype.map.call(rows, function (r) {
+        var c = r.cloneNode(true); c.removeAttribute('fx-on'); c.setAttribute('tabindex', '-1'); return c;
+      }));
     };
-    ['mouseenter', 'focusin', 'touchstart'].forEach(function (e) { strip.addEventListener(e, function () { held = true; }, { passive: true }); });
-    ['mouseleave', 'focusout', 'touchend'].forEach(function (e) { strip.addEventListener(e, function () { held = false; lastManual = Date.now(); }, { passive: true }); });
-    var manual = function (dir) { lastManual = Date.now(); step(dir); };
+    new MutationObserver(function () {
+      if (!syncQueued) { syncQueued = true; requestAnimationFrame(sync); }
+    }).observe(strip, { childList: true, subtree: true, attributes: true, attributeFilter: ['src', 'data-fx-item'] });
+    sync();
+    // A click on a copied tile opens the photo it copies.
+    copy.addEventListener('click', function (e) {
+      var tile = e.target.closest('.photo-tile');
+      if (!tile) return;
+      var i = Array.prototype.indexOf.call(copy.children, tile);
+      var rows = strip.querySelectorAll(':scope > [data-fx-item]');
+      if (rows[i]) rows[i].click();
+    });
+
+    // One loop is the strip plus the gap before the copy.
+    var period = function () { return strip.offsetWidth + parseFloat(getComputedStyle(box).columnGap || 0); };
+    var hold = function (ms) { holdUntil = Date.now() + ms; };
+
+    ['mouseenter', 'focusin', 'touchstart'].forEach(function (e) { box.addEventListener(e, function () { held = true; }, { passive: true }); });
+    ['mouseleave', 'focusout', 'touchend'].forEach(function (e) { box.addEventListener(e, function () { held = false; hold(1500); }, { passive: true }); });
+    // A scroll we didn't write (wheel, swipe, arrows): follow it.
+    box.addEventListener('scroll', function () {
+      if (Math.abs(box.scrollLeft - wrote) > 1.5) { pos = box.scrollLeft; hold(3000); }
+    }, { passive: true });
+    var jump = function (dir) {
+      var p = period();
+      if (dir < 0 && box.scrollLeft < 50 && p > 0) { pos = box.scrollLeft + p; wrote = Math.round(pos); box.scrollLeft = pos; }
+      hold(4000);
+      box.scrollBy({ left: dir * box.clientWidth * 0.8, behavior: 'smooth' });
+    };
     var prev = document.getElementById('photo-prev'), next = document.getElementById('photo-next');
-    if (prev) prev.addEventListener('click', function () { manual(-1); });
-    if (next) next.addEventListener('click', function () { manual(1); });
-    new IntersectionObserver(function (es) { visible = es[0].isIntersecting; }, { threshold: 0.3 }).observe(strip);
-    setInterval(function () {
-      if (!visible || held || document.hidden || reduce.matches) return;
-      if (Date.now() - lastManual < 8000) return;
-      if (document.querySelector('.lightbox') && document.querySelector('.lightbox').offsetParent) return;
-      step(1);
-    }, 3500);
+    if (prev) prev.addEventListener('click', function () { jump(-1); });
+    if (next) next.addEventListener('click', function () { jump(1); });
+    new IntersectionObserver(function (es) { visible = es[0].isIntersecting; }, { threshold: 0.1 }).observe(box);
+
+    var frame = function (t) {
+      var dt = last ? Math.min(t - last, 100) / 1000 : 0;
+      last = t;
+      var lb = document.querySelector('.lightbox');
+      var still = !visible || held || document.hidden || reduce.matches || Date.now() < holdUntil
+        || (lb && lb.offsetParent);
+      var p = period();
+      if (!still && p > 0 && copy.children.length) {
+        pos += SPEED * dt;
+        if (pos >= p) pos -= p;
+        wrote = Math.round(pos);
+        box.scrollLeft = pos;
+      } else if (p > 0 && pos >= p) {
+        pos -= p; wrote = Math.round(pos); box.scrollLeft = pos;
+      }
+      requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
   })();
 </script>
 </body>
