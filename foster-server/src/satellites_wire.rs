@@ -1,4 +1,4 @@
-//! Wire format of `GET /api/satellites/v2`, shared by the server (which
+//! Wire format of `GET /api/satellites?v=2`, shared by the server (which
 //! encodes) and `widgets/satellites` (which includes this file by path and
 //! decodes). No dependencies, so it ships nothing extra to visitors.
 //!
@@ -7,7 +7,12 @@
 //! in the low bits, [`ASTRANIS_FLAG`] on top). The two columns are kept apart
 //! because the band bytes compress far better on their own.
 
-/// Bump the version byte and the request path together on format changes.
+/// What the widget requests. On format changes bump the version byte, this and
+/// [`QUERY`] together. The path stays the same: a 404 from a replica that
+/// doesn't know a new one counts toward abuse blocking.
+pub const URL: &str = "/api/satellites?v=2";
+/// The query parameter the server requires, as in [`URL`].
+pub const QUERY: &str = "v=2";
 const MAGIC: [u8; 4] = *b"SAT\x01";
 const HEADER_LEN: usize = 16;
 const POSITION_LEN: usize = 6;

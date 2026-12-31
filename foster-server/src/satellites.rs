@@ -10,16 +10,18 @@
 //! on every `requestAnimationFrame`. This module instead runs the same
 //! `sgp4` crate and math *once per server tick* (shared across every
 //! connected client, not per-tab), caches the resulting position snapshot,
-//! and serves it from `GET /api/satellites/v2`
-//! (binary, see `satellites_wire.rs`). The browser side — the Rust
+//! and serves it from `GET /api/satellites?v=2` (binary, see
+//! `satellites_wire.rs`). The browser side — the Rust
 //! WebGL widget in `widgets/satellites` (lazy-loaded via Foster's
 //! `fx-widget`) — polls it and interpolates between the two most recent
 //! snapshots for smooth motion instead of recomputing SGP4 every frame.
 
 use crate::satellites_wire as wire;
 use axum::body::Bytes;
+use axum::extract::RawQuery;
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
-use axum::response::IntoResponse;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use chrono::{DateTime, Utc};
 use rayon::prelude::*;
 use serde_json::Value;
@@ -364,7 +366,15 @@ pub fn spawn_background_loop(runtime: Arc<SatellitesRuntime>, pool: Option<PgPoo
 
 pub async fn get_positions(
     state: axum::extract::State<Arc<SatellitesRuntime>>,
-) -> impl IntoResponse {
+    RawQuery(query): RawQuery,
+) -> Response {
+    // Tabs still running an older widget poll every second without the current
+    // version. This must never be a 404: the visitor log records those and
+    // abuse blocking counts them as probes, so a real visitor would be blocked.
+    // Don't remove the route or this branch as dead code.
+    if !query.is_some_and(|q| q.split('&').any(|kv| kv == wire::QUERY)) {
+        return (StatusCode::GONE, [(CACHE_CONTROL, "no-store")]).into_response();
+    }
     let body = state.0.snapshot.read().await.clone();
     (
         [
@@ -374,6 +384,7 @@ pub async fn get_positions(
         ],
         body,
     )
+        .into_response()
 }
 
 #[cfg(test)]
@@ -463,10 +474,35 @@ mod tests {
         assert_eq!(band_index(35786.0, 40.0), 5);
     }
 
+    async fn get(query: Option<&str>) -> Response {
+        let state = axum::extract::State(Arc::new(SatellitesRuntime::new()));
+        get_positions(state, RawQuery(query.map(str::to_string))).await
+    }
+
     #[tokio::test]
     async fn positions_are_never_cached() {
-        let state = axum::extract::State(Arc::new(SatellitesRuntime::new()));
-        let response = get_positions(state).await.into_response();
+        let response = get(Some(wire::QUERY)).await;
+        assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.headers()[CACHE_CONTROL], "no-store");
+    }
+
+    // A 404 here feeds abuse blocking (visitor_review.rs): an old tab polling
+    // once a second would get its visitor blocked. Not dead code.
+    #[tokio::test]
+    async fn legacy_poll_is_gone_not_missing() {
+        for query in [None, Some("v=1")] {
+            let response = get(query).await;
+            assert_ne!(response.status(), StatusCode::NOT_FOUND);
+            assert_eq!(response.status(), StatusCode::GONE);
+            assert_eq!(response.headers()[CACHE_CONTROL], "no-store");
+        }
+    }
+
+    #[test]
+    fn widget_url_selects_the_current_format() {
+        assert_eq!(
+            wire::URL.split_once('?'),
+            Some(("/api/satellites", wire::QUERY))
+        );
     }
 }

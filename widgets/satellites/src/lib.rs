@@ -1,7 +1,7 @@
 //! 3D satellite globe (Foster widget): WebGL2 earth, equator, pole axis and
 //! one point per tracked satellite, colored by orbit band, with drag/zoom
 //! camera, preset views and band filters. Positions come from the server's
-//! shared SGP4 snapshot (`GET /api/satellites/v2`, polled once a second while
+//! shared SGP4 snapshot (`GET /api/satellites?v=2`, polled once a second while
 //! on screen) and are interpolated between the two latest samples for smooth
 //! motion. Run/pause and speed live in the shared "satellites" Foster
 //! machine this widget sits inside.
@@ -340,12 +340,16 @@ fn now() -> f64 {
 }
 
 async fn fetch_snapshot() -> Result<Snapshot, JsValue> {
+    // A replica on the old version answers this URL with cacheable JSON
+    // (mid-rollout or after a rollback): keep it out of the HTTP cache.
+    let init = web_sys::RequestInit::new();
+    init.set_cache(web_sys::RequestCache::NoStore);
     let resp: web_sys::Response =
-        wasm_bindgen_futures::JsFuture::from(window().fetch_with_str("/api/satellites/v2"))
+        wasm_bindgen_futures::JsFuture::from(window().fetch_with_str_and_init(wire::URL, &init))
             .await?
             .dyn_into()?;
     let body = wasm_bindgen_futures::JsFuture::from(resp.array_buffer()?).await?;
-    // An error page (e.g. a replica still on the old version) fails to decode.
+    // An error page or a replica still on the old version fails to decode.
     wire::decode(&js_sys::Uint8Array::new(&body).to_vec())
         .ok_or_else(|| JsValue::from_str(&format!("bad snapshot, HTTP {}", resp.status())))
 }

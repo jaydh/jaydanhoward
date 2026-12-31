@@ -315,8 +315,8 @@ async fn main() {
     let world_map_svg = std::sync::Arc::new(visitors::fetch_world_map_svg(&http_client).await);
 
     let satellites_router = Router::new()
-        // Versioned with the wire format (satellites_wire.rs).
-        .route("/api/satellites/v2", get(satellites::get_positions))
+        // The format is selected by query (satellites_wire.rs), not by path.
+        .route("/api/satellites", get(satellites::get_positions))
         .with_state(satellites_runtime);
 
     let world_map_router = {

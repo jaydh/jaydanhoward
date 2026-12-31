@@ -16,6 +16,6 @@ widget-common = { workspace = true }
 workspace = true
 features = [
     "console", "DomStringMap", "DomTokenList", "Element", "HtmlCanvasElement", "HtmlElement",
-    "MouseEvent", "NodeList", "Performance", "Response", "WebGl2RenderingContext", "WebGlBuffer",
+    "MouseEvent", "NodeList", "Performance", "RequestCache", "RequestInit", "Response", "WebGl2RenderingContext", "WebGlBuffer",
     "WebGlProgram", "WebGlUniformLocation", "Window",
 ]

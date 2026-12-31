@@ -53,8 +53,17 @@ test('API routes return non-500 on initial load', async ({ page }) => {
 // Live positions are stale a second later: a cached response froze the globe.
 // Served (empty) even in CI, where CelesTrak is unreachable.
 test('satellite positions are never cached', async ({ request }) => {
-  const res = await request.get('/api/satellites/v2');
+  const res = await request.get('/api/satellites?v=2');
   expect(res.status()).toBe(200);
   expect(res.headers()['cache-control']).toBe('no-store');
   expect((await res.body()).subarray(0, 4)).toEqual(Buffer.from('SAT\x01'));
+});
+
+// Tabs running an older widget still poll without a version, once a second.
+// A 404 here feeds abuse blocking (visitor_review.rs) and would block a real
+// visitor, so don't remove the route as dead code.
+test('legacy satellite poll is not a 404 and is not cached', async ({ request }) => {
+  const res = await request.get('/api/satellites');
+  expect(res.status()).toBe(410);
+  expect(res.headers()['cache-control']).toBe('no-store');
 });
