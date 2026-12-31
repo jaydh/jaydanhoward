@@ -32,16 +32,36 @@
       src: url('/IBMPlexSans-latin.woff2') format('woff2');
       unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
     }
-    /* Metric-matched fallback shown until Plex loads, so the swap doesn't
-       reflow the page (Lighthouse CLS). Arial/Liberation Sans scaled to
-       Plex's average advance width (0.453 vs 0.451 em) and vertical metrics
-       (ascent 1025 / descent 275 per 1000), measured from the woff2. */
+    /* Metric-matched fallbacks shown until Plex loads, so the swap doesn't
+       reflow the page (Lighthouse CLS). One face per font a device may have,
+       since a face whose local() sources are all missing is skipped: Arial or
+       Liberation Sans (desktop), Roboto (Android), DejaVu Sans (bare Linux,
+       including the Lighthouse image). Each is scaled to Plex's average
+       advance width over this page's text, and overridden to its vertical
+       metrics (ascent 1025 / descent 275 per 1000, divided by size-adjust,
+       which also scales the overrides). */
     @font-face {
       font-family: 'IBM Plex Sans Fallback';
       src: local('Arial'), local('ArialMT'), local('Liberation Sans'), local('LiberationSans');
       size-adjust: 100.5%;
       ascent-override: 102%;
       descent-override: 27.4%;
+      line-gap-override: 0%;
+    }
+    @font-face {
+      font-family: 'IBM Plex Sans Fallback Roboto';
+      src: local('Roboto'), local('Roboto Regular'), local('Roboto-Regular');
+      size-adjust: 101.5%;
+      ascent-override: 101%;
+      descent-override: 27.1%;
+      line-gap-override: 0%;
+    }
+    @font-face {
+      font-family: 'IBM Plex Sans Fallback DejaVu';
+      src: local('DejaVu Sans'), local('DejaVuSans');
+      size-adjust: 88.9%;
+      ascent-override: 115.3%;
+      descent-override: 30.9%;
       line-gap-override: 0%;
     }
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -62,7 +82,7 @@
       --accent: #1d4ed8;
     }
 
-    body { font-family: 'IBM Plex Sans', 'IBM Plex Sans Fallback', -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; line-height: 1.6; }
+    body { font-family: 'IBM Plex Sans', 'IBM Plex Sans Fallback', 'IBM Plex Sans Fallback Roboto', 'IBM Plex Sans Fallback DejaVu', -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; line-height: 1.6; }
     .page { background: var(--bg); color: var(--text); min-height: 100vh; }
     a { color: var(--accent); text-decoration: none; }
     a:hover { text-decoration: underline; }
@@ -107,6 +127,17 @@
     }
     .contact-menu a { display: block; padding: 0.75rem 1rem; color: var(--text); }
     .contact-menu a:hover { background: var(--border); text-decoration: none; }
+
+    /* Phones: the links sit in a fixed 3x3 grid under the logo. With flex
+       wrapping, the number of rows depended on a few pixels of text width, so
+       the web font swap changed the header's height and moved the page. */
+    @media (max-width: 640px) {
+      nav { padding: 0.75rem 1rem; }
+      .nav-inner { flex-direction: column; align-items: stretch; gap: 0.25rem; }
+      .nav-links { display: grid; grid-template-columns: repeat(3, auto); justify-content: space-between; justify-items: start; column-gap: 0.5rem; margin-left: 0; font-size: 0.95rem; }
+      .nav-links > a, .nav-links .icon-btn { padding-left: 0; padding-right: 0; white-space: nowrap; }
+      .nav-links > a.active::after { left: 0; right: 0; }
+    }
 
     main { max-width: 1280px; margin: 0 auto; padding: 5rem 2rem; min-height: 60vh; }
     /* Two paragraphs: 60vh left a screen of blank space under it. */
