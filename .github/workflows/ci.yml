@@ -9,7 +9,6 @@ concurrency:
   cancel-in-progress: true
 env:
   CARGO_TERM_COLOR: always
-  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
   # Pin stable everywhere rather than relying on rustup finding
   # foster-server/rust-toolchain.toml — some steps run outside that
   # directory, and toolchain-file resolution depends on cwd.
