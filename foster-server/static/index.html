@@ -223,7 +223,9 @@
     .visitor-subhead { font-size: 0.9rem; margin-top: 1.5rem; }
     .visit-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .visitor-map { position: relative; width: 100%; max-width: 600px; margin: 1rem 0; border: 1px solid var(--border); border-radius: 0.5rem; overflow: hidden; background: var(--surface); }
-    .visitor-map img { display: block; width: 100%; height: auto; color: var(--text-light); }
+    .visitor-map img { display: block; width: 100%; height: auto; opacity: 0.4; }
+    /* The land's fill is fixed inside the SVG; opacity tunes it per theme. */
+    html.dark .visitor-map img { opacity: 0.55; }
     .visitor-dot { position: absolute; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); transform: translate(-50%, -50%); box-shadow: 0 0 4px var(--accent); }
     .visitor-dot-bot { background: #ef4444; box-shadow: 0 0 4px #ef4444; }
 
@@ -829,7 +831,7 @@
           </div>
         </div>
         <div class="visitor-map">
-          <img src="/world-map.svg" alt="world map of visitors" width="360" height="180" loading="lazy" decoding="async" />
+          <img src="/world-map.svg?v=2" alt="world map of visitors" width="360" height="180" loading="lazy" decoding="async" />
           <div id="visitor-map-points" fx-for="points">
             <div class="visitor-dot" style="display:none" fx-bind-attr="style.left=item:x style.top=item:y"></div>
           </div>
@@ -921,7 +923,7 @@
           </div>
         </div>
         <div class="visitor-map">
-          <img src="/world-map.svg" alt="world map of bot traffic" width="360" height="180" loading="lazy" decoding="async" />
+          <img src="/world-map.svg?v=2" alt="world map of bot traffic" width="360" height="180" loading="lazy" decoding="async" />
           <div id="visitor-map-bot-points" fx-for="bot_points">
             <div class="visitor-dot visitor-dot-bot" style="display:none" fx-bind-attr="style.left=item:x style.top=item:y"></div>
           </div>

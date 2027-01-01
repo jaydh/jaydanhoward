@@ -94,3 +94,24 @@ test('card titles do not get the section-divider style', async ({ page }) => {
     await expect(title).toHaveCSS('margin-bottom', '0px');
   }
 });
+
+// The map is an <img>, so it can't inherit the page's colour: the land's fill
+// is in the SVG and each theme sets the image's opacity.
+test('world map has its own land colour, tuned per theme', async ({ page, request }) => {
+  await page.goto('/');
+  const maps = page.locator('.visitor-map img');
+  await expect(maps).toHaveCount(2);
+  for (const map of await maps.all()) {
+    await expect(map).toHaveAttribute('src', '/world-map.svg?v=2');
+  }
+
+  const svg = await (await request.get('/world-map.svg?v=2')).text();
+  expect(svg).toContain('fill="#64748b"');
+
+  const opacity = (dark: boolean) => maps.first().evaluate((img, dark) => {
+    document.documentElement.classList.toggle('dark', dark);
+    return getComputedStyle(img).opacity;
+  }, dark);
+  expect(await opacity(true)).toBe('0.55');
+  expect(await opacity(false)).toBe('0.4');
+});
