@@ -223,7 +223,9 @@
     .visitor-subhead { font-size: 0.9rem; margin-top: 1.5rem; }
     .visit-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
     .visitor-map { position: relative; width: 100%; max-width: 600px; margin: 1rem 0; border: 1px solid var(--border); border-radius: 0.5rem; overflow: hidden; background: var(--surface); }
-    .visitor-map img { display: block; width: 100%; height: auto; color: var(--text-light); }
+    .visitor-map img { display: block; width: 100%; height: auto; opacity: 0.4; }
+    /* The land's fill is fixed inside the SVG; opacity tunes it per theme. */
+    html.dark .visitor-map img { opacity: 0.55; }
     .visitor-dot { position: absolute; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); transform: translate(-50%, -50%); box-shadow: 0 0 4px var(--accent); }
     .visitor-dot-bot { background: #ef4444; box-shadow: 0 0 4px #ef4444; }
 
@@ -450,7 +452,9 @@
     button.icon-btn:hover { color: var(--accent); }
 
     /* Section titles: "02 //" in mono above a plain sentence-case heading. */
-    main > h1, main > .narrow > h1 { counter-increment: sec; }
+    /* Counted on main, not the h1: content-visibility's style containment
+       (below) would restart a counter incremented inside a section. */
+    main { counter-increment: sec; }
     h1 { font-size: 1.75rem; font-weight: 600; letter-spacing: -0.01em; color: var(--text); }
     main > h1::before, main > .narrow > h1::before {
       content: counter(sec, decimal-leading-zero) " //"; display: block; margin-bottom: 0.5rem;
@@ -499,6 +503,27 @@
     .photo-strip .photo-thumb { width: auto; height: 100%; transition: transform 0.4s; }
     .photo-strip .photo-tile:hover .photo-thumb { transform: scale(1.04); }
 
+    /* Skip style and layout for sections below the first screen until they
+       come near it. The heights stand in until then (content height, without
+       main's padding, as measured at 412px); `auto` remembers the real one.
+       Not #photography: paint containment would trap its fixed lightbox
+       inside the section. Anything else overflowing a section's padding box
+       is clipped, and position: fixed inside these is relative to them. */
+    #trace, #cluster, #satellites, #life, #path { content-visibility: auto; }
+    #trace { contain-intrinsic-height: auto 893px; }
+    #cluster { contain-intrinsic-height: auto 4803px; }
+    #satellites { contain-intrinsic-height: auto 2001px; }
+    #life { contain-intrinsic-height: auto 785px; }
+    #path { contain-intrinsic-height: auto 2862px; }
+    /* The same at 1440px, so the scrollbar doesn't jump on desktop. */
+    @media (min-width: 1024px) {
+      #trace { contain-intrinsic-height: auto 865px; }
+      #cluster { contain-intrinsic-height: auto 3296px; }
+      #satellites { contain-intrinsic-height: auto 1383px; }
+      #life { contain-intrinsic-height: auto 956px; }
+      #path { contain-intrinsic-height: auto 1270px; }
+    }
+
     /* Wide screens: the nav is a slim fixed rail on the left. */
     @media (min-width: 1024px) {
       .page { padding-left: 15rem; }
@@ -532,6 +557,8 @@
       .utc-clock { display: none; }
       .photo-marquee { margin-left: -2rem; margin-right: -2rem; }
       main { padding-top: 3.5rem; padding-bottom: 3.5rem; }
+      /* Nav links: keep the section's heading out from under the sticky header. */
+      main { scroll-margin-top: 4rem; }
     }
     /* Smallest phones: tighten the first row so the name fits beside the buttons. */
     @media (max-width: 359.98px) {
@@ -652,7 +679,7 @@
       insights, GitOps status, backup Job status and cloudflared tunnel
       stats, all ported from the real
       <code>src/components/cluster_stats.rs</code>. A shared Foster machine
-      fed by the server once a second (only while someone's watching): one
+      fed by the server every five seconds (only while someone's watching): one
       homelab, so one instance for every visitor, pushed over SSE.
     </p>
     <div id="cluster-widget" class="cluster-card" fx-machine="cluster">
@@ -829,7 +856,7 @@
           </div>
         </div>
         <div class="visitor-map">
-          <img src="/world-map.svg" alt="world map of visitors" width="360" height="180" loading="lazy" decoding="async" />
+          <img src="/world-map.svg?v=2" alt="world map of visitors" width="360" height="180" loading="lazy" decoding="async" />
           <div id="visitor-map-points" fx-for="points">
             <div class="visitor-dot" style="display:none" fx-bind-attr="style.left=item:x style.top=item:y"></div>
           </div>
@@ -921,7 +948,7 @@
           </div>
         </div>
         <div class="visitor-map">
-          <img src="/world-map.svg" alt="world map of bot traffic" width="360" height="180" loading="lazy" decoding="async" />
+          <img src="/world-map.svg?v=2" alt="world map of bot traffic" width="360" height="180" loading="lazy" decoding="async" />
           <div id="visitor-map-bot-points" fx-for="bot_points">
             <div class="visitor-dot visitor-dot-bot" style="display:none" fx-bind-attr="style.left=item:x style.top=item:y"></div>
           </div>

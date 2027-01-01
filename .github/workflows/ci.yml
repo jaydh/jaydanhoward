@@ -34,7 +34,7 @@ jobs:
     steps:
       - run: apt-get update -qq && apt-get install -y -qq git python3 python3-yaml >/dev/null
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: jaydh/ci/workflow-lint@ccae47e5e27ef5ee6344ced2d1c71efef89314ce # v1.2.0
+      - uses: jaydh/ci/workflow-lint@2b86415135f353f40221127bf40770ecc02ba4ed # v1.4.0
   loop-scripts:
     # The loop scripts live in jaydh/ci (tested there); this checks the repo's
     # own part: .github/loop/config.sh parses, defines what the scripts need,
@@ -77,7 +77,7 @@ jobs:
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
       # Built and pushed only when Harbor doesn't have the tag yet.
       - name: Build and push
-        uses: jaydh/ci/buildkit-image@ccae47e5e27ef5ee6344ced2d1c71efef89314ce # v1.2.0
+        uses: jaydh/ci/buildkit-image@2b86415135f353f40221127bf40770ecc02ba4ed # v1.4.0
         with:
           registry: ${{ vars.HARBOR_HOST }}
           username: ${{ secrets.HARBOR_USER }}
@@ -268,7 +268,7 @@ jobs:
       # github-arc/buildkitd.yaml) via jaydh/ci/buildkit-image: the job only
       # needs the docker CLI. Layers are cached on the builder.
       - name: Build and push
-        uses: jaydh/ci/buildkit-image@ccae47e5e27ef5ee6344ced2d1c71efef89314ce # v1.2.0
+        uses: jaydh/ci/buildkit-image@2b86415135f353f40221127bf40770ecc02ba4ed # v1.4.0
         with:
           registry: ${{ vars.HARBOR_HOST }}
           username: ${{ secrets.HARBOR_USER }}
@@ -300,7 +300,7 @@ jobs:
       - name: Build and push
         # amd64 only: the CronJob (homelab/service/security-audit.yaml) pins
         # nodeSelector kubernetes.io/arch: amd64. Skipped when Harbor has the tag.
-        uses: jaydh/ci/buildkit-image@ccae47e5e27ef5ee6344ced2d1c71efef89314ce # v1.2.0
+        uses: jaydh/ci/buildkit-image@2b86415135f353f40221127bf40770ecc02ba4ed # v1.4.0
         with:
           registry: ${{ vars.HARBOR_HOST }}
           username: ${{ secrets.HARBOR_USER }}
@@ -331,7 +331,7 @@ jobs:
       - name: Build and push
         # amd64 only: the CronJob (homelab/service/lighthouse.yaml) pins
         # nodeSelector kubernetes.io/arch: amd64. Skipped when Harbor has the tag.
-        uses: jaydh/ci/buildkit-image@ccae47e5e27ef5ee6344ced2d1c71efef89314ce # v1.2.0
+        uses: jaydh/ci/buildkit-image@2b86415135f353f40221127bf40770ecc02ba4ed # v1.4.0
         with:
           registry: ${{ vars.HARBOR_HOST }}
           username: ${{ secrets.HARBOR_USER }}

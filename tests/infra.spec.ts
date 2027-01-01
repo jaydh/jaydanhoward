@@ -102,3 +102,11 @@ test('cache: hashed JS gets immutable 1-year TTL', async ({ page }) => {
   }
   expect(hashedJsCc).toContain('immutable');
 });
+
+// The cluster card starts empty and is filled by the server's feed, whose
+// first tick must not wait out the 5-second interval. `updated_at` is set on
+// every tick, even with no Prometheus or kube API to query.
+test('cluster panel fills after load', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.locator('.cluster-live-time')).toHaveText(/^\d{2}:\d{2}:\d{2} UTC$/, { timeout: 20_000 });
+});
