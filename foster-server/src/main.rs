@@ -226,7 +226,7 @@ async fn main() {
     };
     machines.insert("conjunction".to_string(), conjunction_machine);
 
-    // Homelab cluster card: shared, fed once a second (while watched) by the
+    // Homelab cluster card: shared, fed every 5 seconds (while watched) by the
     // cluster feed below. Each tick replaces the whole display model.
     let cluster_machine = MachineBuilder::new(
         "cluster",
@@ -312,7 +312,7 @@ async fn main() {
     };
     let cluster_feed = {
         let pool = pg_pool.clone();
-        every(1).then(move |_| {
+        every(5).then(move |_| {
             let pool = pool.clone();
             async move {
                 let snapshot = cluster::fetch_cluster_snapshot(&pool).await;

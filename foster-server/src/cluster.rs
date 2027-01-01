@@ -191,8 +191,8 @@ static HISTORY_CACHE: std::sync::Mutex<Option<(i64, (Value, Value))>> = std::syn
 /// The window is aligned to the step, so every tick within the same 10
 /// minutes asks for exactly the same points — the result is cached until
 /// the next step boundary. (An unaligned `now - 24h` shifted every
-/// evaluation timestamp each second, re-sending all five sparkline paths
-/// on every 1s cluster tick and re-running the range queries with it.)
+/// evaluation timestamp on every tick, re-sending all five sparkline paths
+/// each cluster update and re-running the range queries with it.)
 async fn fetch_historical_metrics() -> (Value, Value) {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
