@@ -46,7 +46,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Tools
-        run: apt-get update -qq && apt-get install -y -qq python3 >/dev/null
+        run: apt-get update -qq && apt-get install -y -qq curl >/dev/null
       - name: Loop config
         run: |
           bash -n .github/loop/config.sh
