@@ -21,10 +21,11 @@ function sizeError(canvases: Locator, scale: number) {
 }
 
 async function expectSharp(canvases: Locator, scale: number) {
-  // Off-screen widgets don't draw, so bring this one into view first.
-  await canvases.first().evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
-  const zeros = Array((await canvases.count()) * 2).fill(0);
-  await expect.poll(() => sizeError(canvases, scale), { timeout: 20_000 }).toEqual(zeros);
+  // Off-screen widgets and panels don't draw, so bring each one into view first.
+  for (const canvas of await canvases.all()) {
+    await canvas.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await expect.poll(() => sizeError(canvas, scale), { timeout: 20_000 }).toEqual([0, 0]);
+  }
 }
 
 // Change the DPR of the open page, as moving a window between screens does.
@@ -58,6 +59,25 @@ for (const [name, section, selector] of [
     await expectSharp(canvases, 2);
   });
 }
+
+test('pathfinding draws a panel only once it is on screen, even when paused', async ({ page }) => {
+  await page.setViewportSize({ width: 393, height: 727 });
+  await page.goto('/#path');
+  const canvases = page.locator('#pathfinding-widget .pf-panel canvas');
+  await canvases.first().evaluate(el => el.scrollIntoView({ block: 'start', behavior: 'instant' }));
+  await expect.poll(() => sizeError(canvases.first(), 2), { timeout: 20_000 }).toEqual([0, 0]);
+
+  // Never drawn, so its backing store still has the HTML default size.
+  const last = canvases.last();
+  await expect(last).not.toBeInViewport();
+  await expect(last).toHaveJSProperty('width', 300);
+  // Its search steps all the same.
+  await expect(page.locator('#pathfinding-widget .pf-meta').last()).toContainText('steps');
+
+  await page.locator('#pf-toggle-run').click();
+  await last.evaluate(el => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+  await expect.poll(() => sizeError(last, 2)).toEqual([0, 0]);
+});
 
 test('satellite globe controls do not overlap at 320px', async ({ page }) => {
   await page.setViewportSize({ width: 320, height: 700 });
