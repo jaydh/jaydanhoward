@@ -343,6 +343,7 @@ async fn main() {
         .merge(satellites_router)
         .merge(photography::router())
         .route("/lighthouse.html", get(lighthouse::serve_report))
+        .route("/lighthouse-summary.txt", get(lighthouse::serve_summary))
         .route("/health_check", get(health_check))
         .nest_service("/pkg", ServeDir::new(pkg_dir))
         .fallback_service(ServeDir::new(static_dir))
