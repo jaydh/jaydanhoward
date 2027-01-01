@@ -64,6 +64,9 @@ test('photo lightbox covers the viewport', async ({ page }) => {
   await page.locator('#photography').scrollIntoViewIfNeeded();
   // Shown directly: CI and local servers have no photos to click.
   const lightbox = page.locator('.lightbox');
-  await lightbox.evaluate(el => { el.parentElement!.style.display = 'block'; });
+  // Not before the client's first render, which hides the viewer again.
+  const viewer = lightbox.locator('..');
+  await expect(viewer).toHaveAttribute('style', /display: none/);
+  await viewer.evaluate(el => { el.style.display = 'block'; });
   expect(await lightbox.boundingBox()).toEqual({ x: 0, y: 0, width: 412, height: 823 });
 });
