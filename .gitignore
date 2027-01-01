@@ -18,3 +18,4 @@ playwright/.cache/
 
 # agent loop scratch files, never committed
 /.agent/
+/security-audit/target/

@@ -75,3 +75,182 @@ pub async fn serve_report() -> Response {
         Err(_) => StatusCode::NOT_FOUND.into_response(),
     }
 }
+
+/// Unavailable-report line, shared with the loop's fallback in
+/// .github/loop/config.sh.
+const UNAVAILABLE: &str = "- Lighthouse report unavailable";
+
+/// GET /lighthouse-summary.txt: the latest report as the short markdown
+/// summary the agent loop's grooming and digest read (category scores, core
+/// metrics, audits losing points). Always 200, with an "unavailable" line
+/// when there is no report yet.
+pub async fn serve_summary() -> Response {
+    let text = tokio::fs::read_to_string(report_path())
+        .await
+        .ok()
+        .and_then(|html| summarize(&html))
+        .unwrap_or_else(|| format!("{UNAVAILABLE}\n"));
+    (
+        [
+            (
+                axum::http::header::CONTENT_TYPE,
+                "text/plain; charset=utf-8",
+            ),
+            (axum::http::header::CACHE_CONTROL, "no-store"),
+        ],
+        text,
+    )
+        .into_response()
+}
+
+const MARKER: &str = "window.__LIGHTHOUSE_JSON__ =";
+const CATEGORIES: [&str; 4] = ["performance", "accessibility", "best-practices", "seo"];
+const METRICS: [&str; 7] = [
+    "first-contentful-paint",
+    "largest-contentful-paint",
+    "total-blocking-time",
+    "cumulative-layout-shift",
+    "speed-index",
+    "interactive",
+    "total-byte-weight",
+];
+
+/// The summary of a Lighthouse report page (the JSON embedded after
+/// `window.__LIGHTHOUSE_JSON__ =`), or None if it has no readable report.
+fn summarize(html: &str) -> Option<String> {
+    use serde_json::Value;
+    use std::fmt::Write;
+    let rest = html[html.find(MARKER)? + MARKER.len()..].trim_start();
+    let r: Value = serde_json::Deserializer::from_str(rest)
+        .into_iter::<Value>()
+        .next()?
+        .ok()?;
+    if !r.is_object() {
+        return None;
+    }
+    let (cats, audits) = (&r["categories"], &r["audits"]);
+    let text = |v: &Value| v.as_str().map(str::to_string).unwrap_or_else(|| "?".into());
+    let mut out = String::new();
+    let _ = writeln!(
+        out,
+        "Lighthouse ({}, {}):",
+        text(&r["configSettings"]["formFactor"]),
+        text(&r["fetchTime"])
+    );
+    for c in CATEGORIES {
+        let score = cats[c]["score"]
+            .as_f64()
+            .map(|s| format!("{}", (s * 100.0).round() as i64))
+            .unwrap_or_else(|| "?".into());
+        let _ = writeln!(out, "- {c}: {score}");
+    }
+    out.push_str("Core metrics:\n");
+    for m in METRICS {
+        let a = &audits[m];
+        if a.is_object() {
+            let _ = writeln!(
+                out,
+                "- {m}: {} (score {})",
+                text(&a["displayValue"]),
+                a["score"]
+            );
+        }
+    }
+    // Audits losing points in a category, worst first: the concrete leads.
+    let mut losing: Vec<(f64, &str, String, String)> = Vec::new();
+    for c in CATEGORIES {
+        for aref in cats[c]["auditRefs"]
+            .as_array()
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+        {
+            let id = aref["id"].as_str().unwrap_or("");
+            let a = &audits[id];
+            if aref["weight"].as_f64().unwrap_or(0.0) > 0.0 {
+                if let Some(s) = a["score"].as_f64().filter(|s| *s < 0.9) {
+                    let title = a["title"].as_str().unwrap_or(id).to_string();
+                    let dv = a["displayValue"].as_str().unwrap_or("").to_string();
+                    losing.push((s, c, title, dv));
+                }
+            }
+        }
+    }
+    if !losing.is_empty() {
+        losing.sort_by(|a, b| {
+            a.0.total_cmp(&b.0)
+                .then_with(|| a.1.cmp(b.1))
+                .then_with(|| a.2.cmp(&b.2))
+        });
+        out.push_str("Audits losing points (score < 0.9):\n");
+        for (s, c, title, dv) in losing.into_iter().take(15) {
+            let dv = if dv.is_empty() {
+                String::new()
+            } else {
+                format!(" ({dv})")
+            };
+            let _ = writeln!(out, "- [{c}] {title}: score {s}{dv}");
+        }
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod summary_tests {
+    use super::summarize;
+
+    #[test]
+    fn summarizes_an_embedded_report() {
+        let report = serde_json::json!({
+            "fetchTime": "2026-12-31T00:00:00Z",
+            "configSettings": {"formFactor": "mobile"},
+            "categories": {
+                "performance": {"score": 0.884, "auditRefs": [
+                    {"id": "total-blocking-time", "weight": 30},
+                    {"id": "unweighted", "weight": 0}
+                ]},
+                "accessibility": {"score": 1.0, "auditRefs": [{"id": "heading-order", "weight": 3}]},
+                "best-practices": {"score": null, "auditRefs": []},
+                "seo": {"score": 1.0, "auditRefs": []}
+            },
+            "audits": {
+                "total-blocking-time": {"title": "Total Blocking Time", "score": 0.4, "displayValue": "410 ms"},
+                "heading-order": {"title": "Heading order", "score": 0.0},
+                "unweighted": {"title": "Ignored", "score": 0.0},
+                "largest-contentful-paint": {"score": 0.9, "displayValue": "1.9 s"}
+            }
+        });
+        let html = format!("<html><script>window.__LIGHTHOUSE_JSON__ = {report};</script>");
+        let s = summarize(&html).unwrap();
+        assert!(
+            s.starts_with("Lighthouse (mobile, 2026-12-31T00:00:00Z):\n"),
+            "{s}"
+        );
+        assert!(
+            s.contains("- performance: 88\n- accessibility: 100\n- best-practices: ?\n"),
+            "{s}"
+        );
+        assert!(
+            s.contains("- largest-contentful-paint: 1.9 s (score 0.9)\n"),
+            "{s}"
+        );
+        assert!(
+            s.contains("- total-blocking-time: 410 ms (score 0.4)\n"),
+            "{s}"
+        );
+        // Worst first; unweighted audits never listed.
+        let losing = s
+            .split("Audits losing points (score < 0.9):\n")
+            .nth(1)
+            .unwrap();
+        assert_eq!(
+            losing,
+            "- [accessibility] Heading order: score 0\n- [performance] Total Blocking Time: score 0.4 (410 ms)\n"
+        );
+    }
+
+    #[test]
+    fn no_report_is_none() {
+        assert!(summarize("<html>nothing here</html>").is_none());
+        assert!(summarize("window.__LIGHTHOUSE_JSON__ = not json").is_none());
+    }
+}
