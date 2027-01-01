@@ -114,7 +114,13 @@ pub fn animate(mut frame: impl FnMut(f64) -> i32 + 'static) {
 }
 
 /// Call `f(is_visible)` whenever `el` crosses 10% visibility.
-pub fn on_visibility(el: &Element, mut f: impl FnMut(bool) + 'static) {
+pub fn on_visibility(el: &Element, f: impl FnMut(bool) + 'static) {
+    on_intersection(el, 0.1, f);
+}
+
+/// Call `f(is_intersecting)` once right after this, then whenever the visible
+/// fraction of `el` crosses `threshold` (0 = any of it on screen).
+pub fn on_intersection(el: &Element, threshold: f64, mut f: impl FnMut(bool) + 'static) {
     let cb = Closure::<dyn FnMut(js_sys::Array)>::new(move |entries: js_sys::Array| {
         for e in entries.iter() {
             f(e.unchecked_into::<web_sys::IntersectionObserverEntry>()
@@ -122,7 +128,7 @@ pub fn on_visibility(el: &Element, mut f: impl FnMut(bool) + 'static) {
         }
     });
     let opts = web_sys::IntersectionObserverInit::new();
-    opts.set_threshold(&JsValue::from_f64(0.1));
+    opts.set_threshold(&JsValue::from_f64(threshold));
     web_sys::IntersectionObserver::new_with_options(cb.as_ref().unchecked_ref(), &opts)
         .unwrap()
         .observe(el);

@@ -3,7 +3,8 @@
 //! texture. Run/pause, randomize, zoom/pan and follow are per-visitor UI
 //! state, all handled here. Foster mounts this on `#pathfinding-widget`
 //! (`fx-widget`); the grid and GL contexts are built the first time it's
-//! actually on screen.
+//! actually on screen. Every search keeps stepping while the widget is
+//! visible, but only the panels on screen are drawn.
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -397,6 +398,33 @@ struct Panel {
     center: Rc<Cell<(f64, f64)>>,
     frame_count: usize,
     fps: usize,
+    on_screen: bool,
+}
+
+impl Panel {
+    /// Draw the search as it stands, if the panel is on screen and either
+    /// `changed` or its canvas was resized. Off-screen canvases are left
+    /// alone: they are painted when they come into view.
+    fn paint(&self, zoom: f64, changed: bool) {
+        let (true, Some(run), Some(renderer)) =
+            (self.on_screen, self.run.as_ref(), self.renderer.as_ref())
+        else {
+            return;
+        };
+        let size = fit_canvas(&self.canvas);
+        if changed || size.resized {
+            renderer.upload(&run.state);
+            renderer.draw(
+                size.width,
+                size.height,
+                dark_mode(),
+                run.start,
+                run.end,
+                zoom,
+                self.center.get(),
+            );
+        }
+    }
 }
 
 struct State {
@@ -478,6 +506,7 @@ pub fn mount(root: Element) {
                     center: Rc::new(Cell::new((0.5, 0.5))),
                     frame_count: 0,
                     fps: 0,
+                    on_screen: false,
                 })
             })
             .collect()
@@ -506,6 +535,17 @@ pub fn mount(root: Element) {
             }
         })
     };
+
+    // Paint a panel as soon as it scrolls into view: its search may have
+    // moved on or finished since it was last drawn.
+    for (i, p) in st.borrow().panels.iter().enumerate() {
+        let (st, zoom) = (st.clone(), zoom.clone());
+        on_intersection(&p.canvas, 0.0, move |on_screen| {
+            let p = &mut st.borrow_mut().panels[i];
+            p.on_screen = on_screen;
+            p.paint(zoom.get(), true);
+        });
+    }
 
     let toggle: HtmlElement = by_id("pf-toggle-run");
     let play_label: HtmlElement = toggle
@@ -633,7 +673,6 @@ pub fn mount(root: Element) {
         if !s.visible || !s.started {
             return 250; // off screen: poll cheaply until visible again
         }
-        let dark = dark_mode();
         let fps_window = now - s.last_fps_tick >= 1000.0;
         let running = s.running;
         let following = s.following;
@@ -660,7 +699,7 @@ pub fn mount(root: Element) {
             ..
         } = &mut *s;
         for p in panels.iter_mut() {
-            let (Some(run), Some(renderer)) = (p.run.as_mut(), p.renderer.as_ref()) else {
+            let (Some(run), Some(_)) = (p.run.as_mut(), p.renderer.as_ref()) else {
                 continue;
             };
             let mut stepped = false;
@@ -688,19 +727,6 @@ pub fn mount(root: Element) {
                 }
             }
 
-            let size = fit_canvas(&p.canvas);
-            if stepped || size.resized || dirty {
-                renderer.upload(&run.state);
-                renderer.draw(
-                    size.width,
-                    size.height,
-                    dark,
-                    run.start,
-                    run.end,
-                    z,
-                    p.center.get(),
-                );
-            }
             if fps_window {
                 p.fps = p.frame_count;
                 p.frame_count = 0;
@@ -715,6 +741,9 @@ pub fn mount(root: Element) {
                 .iter()
                 .position(|a| *a == p.algo)
                 .map(|i| format!(r#"<span class="pf-rank">{}</span>"#, rank_label(i)));
+            let Some(run) = p.run.as_ref() else {
+                continue;
+            };
             let steps = match run.completion_steps {
                 Some(n) => format!("{n} steps"),
                 None if running && p.fps > 0 => format!("{} steps &middot; {}/s", run.steps, p.fps),
@@ -728,6 +757,7 @@ pub fn mount(root: Element) {
             };
             p.meta
                 .set_inner_html(&format!("{}{sep}{steps}", rank.unwrap_or_default()));
+            p.paint(z, stepped || dirty);
         }
 
         if fps_window {
