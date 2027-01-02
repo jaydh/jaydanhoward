@@ -33,36 +33,93 @@
       unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
     }
     /* Metric-matched fallbacks shown until Plex loads, so the swap doesn't
-       reflow the page (Lighthouse CLS). One face per font a device may have,
+       reflow the page (Lighthouse CLS). One family per font a device may have,
        since a face whose local() sources are all missing is skipped: Arial or
        Liberation Sans (desktop), Roboto (Android), DejaVu Sans (bare Linux,
-       including the Lighthouse image). Each is scaled to Plex's average
-       advance width over this page's text, and overridden to its vertical
-       metrics (ascent 1025 / descent 275 per 1000, divided by size-adjust,
-       which also scales the overrides). */
+       including the Lighthouse image). Each has four faces: regular and bold,
+       each split into the space and everything else. size-adjust is Plex's
+       advance width over the fallback's, averaged over this page's text at
+       that weight. The space needs its own: DejaVu's is much wider than
+       Plex's, so one factor for both moves line breaks. The overrides are
+       Plex's vertical metrics (ascent 1025 / descent 275 per 1000) divided by
+       size-adjust, which also scales them. */
     @font-face {
       font-family: 'IBM Plex Sans Fallback';
+      font-weight: 100 549;
       src: local('Arial'), local('ArialMT'), local('Liberation Sans'), local('LiberationSans');
-      size-adjust: 100.5%;
-      ascent-override: 102%;
-      descent-override: 27.4%;
-      line-gap-override: 0%;
+      size-adjust: 102.6%; ascent-override: 99.9%; descent-override: 26.8%; line-gap-override: 0%;
+    }
+    @font-face {
+      font-family: 'IBM Plex Sans Fallback';
+      font-weight: 100 549;
+      src: local('Arial'), local('ArialMT'), local('Liberation Sans'), local('LiberationSans');
+      size-adjust: 84.9%; ascent-override: 120.7%; descent-override: 32.4%; line-gap-override: 0%;
+      unicode-range: U+0020, U+00A0;
+    }
+    @font-face {
+      font-family: 'IBM Plex Sans Fallback';
+      font-weight: 550 900;
+      src: local('Arial Bold'), local('Arial-BoldMT'), local('Liberation Sans Bold'), local('LiberationSans-Bold');
+      size-adjust: 99%; ascent-override: 103.5%; descent-override: 27.8%; line-gap-override: 0%;
+    }
+    @font-face {
+      font-family: 'IBM Plex Sans Fallback';
+      font-weight: 550 900;
+      src: local('Arial Bold'), local('Arial-BoldMT'), local('Liberation Sans Bold'), local('LiberationSans-Bold');
+      size-adjust: 84.9%; ascent-override: 120.7%; descent-override: 32.4%; line-gap-override: 0%;
+      unicode-range: U+0020, U+00A0;
     }
     @font-face {
       font-family: 'IBM Plex Sans Fallback Roboto';
+      font-weight: 100 549;
       src: local('Roboto'), local('Roboto Regular'), local('Roboto-Regular');
-      size-adjust: 101.5%;
-      ascent-override: 101%;
-      descent-override: 27.1%;
-      line-gap-override: 0%;
+      size-adjust: 101.9%; ascent-override: 100.6%; descent-override: 27%; line-gap-override: 0%;
+    }
+    @font-face {
+      font-family: 'IBM Plex Sans Fallback Roboto';
+      font-weight: 100 549;
+      src: local('Roboto'), local('Roboto Regular'), local('Roboto-Regular');
+      size-adjust: 95.1%; ascent-override: 107.8%; descent-override: 28.9%; line-gap-override: 0%;
+      unicode-range: U+0020, U+00A0;
+    }
+    @font-face {
+      font-family: 'IBM Plex Sans Fallback Roboto';
+      font-weight: 550 900;
+      src: local('Roboto Bold'), local('Roboto-Bold');
+      size-adjust: 103.9%; ascent-override: 98.7%; descent-override: 26.5%; line-gap-override: 0%;
+    }
+    @font-face {
+      font-family: 'IBM Plex Sans Fallback Roboto';
+      font-weight: 550 900;
+      src: local('Roboto Bold'), local('Roboto-Bold');
+      size-adjust: 94.8%; ascent-override: 108.1%; descent-override: 29%; line-gap-override: 0%;
+      unicode-range: U+0020, U+00A0;
     }
     @font-face {
       font-family: 'IBM Plex Sans Fallback DejaVu';
+      font-weight: 100 549;
       src: local('DejaVu Sans'), local('DejaVuSans');
-      size-adjust: 88.9%;
-      ascent-override: 115.3%;
-      descent-override: 30.9%;
-      line-gap-override: 0%;
+      size-adjust: 90.4%; ascent-override: 113.4%; descent-override: 30.4%; line-gap-override: 0%;
+    }
+    @font-face {
+      font-family: 'IBM Plex Sans Fallback DejaVu';
+      font-weight: 100 549;
+      src: local('DejaVu Sans'), local('DejaVuSans');
+      size-adjust: 74.2%; ascent-override: 138.1%; descent-override: 37.1%; line-gap-override: 0%;
+      unicode-range: U+0020, U+00A0;
+    }
+    @font-face {
+      font-family: 'IBM Plex Sans Fallback DejaVu';
+      font-weight: 550 900;
+      src: local('DejaVu Sans Bold'), local('DejaVuSans-Bold');
+      size-adjust: 84.1%; ascent-override: 121.9%; descent-override: 32.7%; line-gap-override: 0%;
+    }
+    @font-face {
+      font-family: 'IBM Plex Sans Fallback DejaVu';
+      font-weight: 550 900;
+      src: local('DejaVu Sans Bold'), local('DejaVuSans-Bold');
+      size-adjust: 67.8%; ascent-override: 151.2%; descent-override: 40.6%; line-gap-override: 0%;
+      unicode-range: U+0020, U+00A0;
     }
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
@@ -86,7 +143,7 @@
       --mono: ui-monospace, "SF Mono", "JetBrains Mono", Menlo, Consolas, monospace;
     }
 
-    body { font-family: 'IBM Plex Sans', 'IBM Plex Sans Fallback', 'IBM Plex Sans Fallback Roboto', 'IBM Plex Sans Fallback DejaVu', -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; line-height: 1.6; }
+    body { font-family: 'IBM Plex Sans', 'IBM Plex Sans Fallback', 'IBM Plex Sans Fallback Roboto', 'IBM Plex Sans Fallback DejaVu', -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; line-height: 1.6; text-rendering: geometricPrecision; }
     .page { background: var(--bg); color: var(--text); min-height: 100vh; }
     a { color: var(--accent); text-decoration: none; }
     a:hover { text-decoration: underline; }
