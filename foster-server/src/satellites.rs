@@ -164,9 +164,8 @@ struct Cache {
     /// the TLE_TTL countdown from "now" every restart.
     fetched_at: DateTime<Utc>,
     sats: Vec<RealSat>,
-    /// Fixed 288-point/5-minute grid covering the trailing 24h as of the
-    /// last TLE refresh — same shape as the real site's `time_points`,
-    /// just re-anchored on each refresh instead of once per page load.
+    /// 288-point/5-minute grid covering the trailing 24h as of the last TLE
+    /// refresh (see `time_grid`).
     time_points: Vec<f64>,
 }
 
@@ -176,18 +175,25 @@ fn build_cache_from_tles(tles: Vec<(String, String)>, fetched_at: DateTime<Utc>)
         .filter_map(|(l1, l2)| RealSat::from_tle(l1, l2))
         .collect();
 
-    // Anchored on the fetch time stored with the TLEs in Postgres, which
-    // every replica shares, rather than on this pod's build time.
-    let start_time = fetched_at.timestamp_millis() as f64 - 24.0 * 60.0 * 60.0 * 1000.0;
-    let time_points: Vec<f64> = (0..STEPS)
-        .map(|i| start_time + i as f64 * STEP_MS)
-        .collect();
-
     Cache {
         fetched_at,
         sats,
-        time_points,
+        time_points: time_grid(fetched_at),
     }
+}
+
+/// The 24h of 5-minute steps ending at `fetched_at`, ordered by UTC time of
+/// day: index `i` is always `i * 5` minutes past midnight, on whichever day
+/// falls in that window. A replica holding another TLE fetch (mid-refresh, or
+/// after two of them refetched) therefore shows the same moment for the same
+/// index, and a refresh doesn't move the globe to a different time of day.
+/// Only the indices between the two fetch times differ, by a day.
+fn time_grid(fetched_at: DateTime<Utc>) -> Vec<f64> {
+    let step_ms = STEP_MS as i64;
+    let first = fetched_at.timestamp_millis().div_euclid(step_ms) - (STEPS as i64 - 1);
+    (0..STEPS as i64)
+        .map(|i| ((first + (i - first).rem_euclid(STEPS as i64)) * step_ms) as f64)
+        .collect()
 }
 
 /// Try to atomically claim the right to do the live CelesTrak refetch for
@@ -504,6 +510,26 @@ mod tests {
         assert_eq!(shared_index(t + 1000.0, 4), (a + 4) % STEPS);
         assert!(shared_index(t, 8) < STEPS);
         assert_eq!(shared_index(-5.0, 4), 0);
+    }
+
+    #[test]
+    fn time_grid_agrees_across_tle_fetches() {
+        // 2026-12-31 00:00 UTC, plus 13:47:10.
+        let midnight_ms = 1_798_675_200_000_i64;
+        let at = |ms| DateTime::from_timestamp_millis(ms).expect("in range");
+        let fetched = midnight_ms + (13 * 3600 + 47 * 60 + 10) * 1000;
+        let grid = time_grid(at(fetched));
+        assert_eq!(grid.len(), STEPS);
+        for (i, t) in grid.iter().enumerate() {
+            let age_ms = fetched as f64 - t;
+            assert!((0.0..STEPS as f64 * STEP_MS).contains(&age_ms), "{i}");
+            assert_eq!(t % (STEPS as f64 * STEP_MS), i as f64 * STEP_MS);
+        }
+        let differing = |other: Vec<f64>| grid.iter().zip(&other).filter(|(a, b)| a != b).count();
+        // Two replicas that fetched seconds apart.
+        assert_eq!(differing(time_grid(at(fetched + 10_000))), 0);
+        // One a refresh (6h) ahead: only the newly covered steps differ.
+        assert_eq!(differing(time_grid(at(fetched + 6 * 3_600_000))), 72);
     }
 
     #[test]
