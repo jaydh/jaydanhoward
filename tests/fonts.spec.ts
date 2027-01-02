@@ -52,3 +52,33 @@ for (const width of [320, 360, 412]) {
     }
   });
 }
+
+// On a slow connection the page paints in a fallback first. Lines must break
+// (near enough) where they will in Plex, or the text jumps when it arrives.
+for (const width of [320, 360, 412]) {
+  test(`text does not reflow when a late web font swaps in (${width}px)`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 823 });
+    await page.route('**/*.woff2', async route => {
+      await new Promise(resolve => setTimeout(resolve, 1500));
+      await route.continue();
+    });
+    await page.addInitScript(() => {
+      const w = window as unknown as { cls: number };
+      w.cls = 0;
+      new PerformanceObserver(list => {
+        for (const entry of list.getEntries()) w.cls += (entry as unknown as { value: number }).value;
+      }).observe({ type: 'layout-shift', buffered: true });
+    });
+    const plexLoaded = () => page.evaluate(() =>
+      [...document.fonts].some(f => f.family.replace(/"/g, '') === 'IBM Plex Sans' && f.status === 'loaded'));
+
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
+    await page.evaluate(() => new Promise(requestAnimationFrame));
+    expect(await plexLoaded(), 'first paint is in the fallback').toBe(false);
+    await expect.poll(plexLoaded, { message: 'Plex loaded' }).toBe(true);
+    // Let the swapped layout paint, so the observer sees it.
+    await page.waitForTimeout(500);
+
+    expect(await page.evaluate(() => (window as unknown as { cls: number }).cls)).toBeLessThan(0.01);
+  });
+}
