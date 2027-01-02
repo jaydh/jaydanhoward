@@ -24,22 +24,14 @@ test('WASM instantiates and page loads without fatal errors', async ({ page }) =
 });
 
 // Catches broken hand-rolled axum routes (500s) that would show blank
-// panels to users. DB/Prometheus/CelesTrak-dependent endpoints are excluded
-// in CI since none of those are available there — covered by testing
-// against production instead.
+// panels to users.
 test('API routes return non-500 on initial load', async ({ page }) => {
   const failures: string[] = [];
-
-  const ciSkip = [
-    // Requires CelesTrak network access (blocks the CI runner's IP with 403)
-    '/api/satellites',
-  ];
 
   page.on('response', res => {
     const url = res.url();
     if (!url.includes('/api/') && !url.includes('/world-map.svg')) return;
     if (res.status() < 500) return;
-    if (ciSkip.some(e => url.includes(e))) return;
     failures.push(`${res.status()} ${url}`);
   });
 
