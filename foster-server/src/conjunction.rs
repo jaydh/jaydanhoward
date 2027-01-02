@@ -40,6 +40,14 @@ const AUTO_CHECK_EVERY: std::time::Duration = std::time::Duration::from_secs(60)
 /// unique index from migration 0003); deleted when the run ends.
 const AUTO_CLAIM_GROUP: &str = "auto-claim";
 const HOOTS_BUFFER_KM: f64 = 30.0;
+const TLE_GROUPS: [&str; 3] = ["stations", "gps-ops", "geo"];
+/// CelesTrak updates a group every 2 hours and answers a repeat download of
+/// an unchanged one with a 403, so a cached group younger than this is used
+/// without asking.
+const TLE_FRESH_FOR: chrono::TimeDelta = chrono::TimeDelta::hours(2);
+/// The oldest cached group still worth screening when a download is refused
+/// or fails.
+const TLE_MAX_AGE: chrono::TimeDelta = chrono::TimeDelta::days(3);
 
 #[derive(Clone, Serialize)]
 #[serde(tag = "status", rename_all = "lowercase")]
@@ -234,36 +242,91 @@ fn propagate_pair(pa: &SatProp, pb: &SatProp, now_unix_ms: f64) -> Vec<Conjuncti
     events
 }
 
-fn fetch_tle_group_blocking(group: &str) -> Vec<(String, String, String)> {
-    let url = format!("https://celestrak.org/NORAD/elements/gp.php?GROUP={group}&FORMAT=tle");
-    let body = reqwest::blocking::Client::builder()
-        .user_agent("Mozilla/5.0 (compatible; jaydanhoward-foster-migration)")
-        .timeout(std::time::Duration::from_secs(30))
-        .build()
-        .and_then(|c| c.get(&url).send())
-        .and_then(|r| r.text())
-        .unwrap_or_default();
+/// Name, line 1, line 2.
+type Tle = (String, String, String);
+
+/// The TLEs in a CelesTrak response; empty for its plain-text 403 notice or
+/// any other body that isn't TLE data.
+fn parse_tles(body: &str) -> Vec<Tle> {
     body.lines()
         .collect::<Vec<_>>()
         .chunks(3)
-        .filter(|c| c.len() == 3)
+        .filter(|c| c.len() == 3 && c[1].starts_with("1 ") && c[2].starts_with("2 "))
         .map(|c| (c[0].trim().to_string(), c[1].to_string(), c[2].to_string()))
         .collect()
 }
 
-/// Real screening pass: fetches real TLEs (stations + gps-ops + geo — same
-/// groups the Satellites section uses), applies the Hoots pre-filter, then
+async fn download_tle_group(group: &str) -> Vec<Tle> {
+    let url = format!("https://celestrak.org/NORAD/elements/gp.php?GROUP={group}&FORMAT=tle");
+    let response = async {
+        reqwest::Client::builder()
+            .user_agent("Mozilla/5.0 (compatible; jaydanhoward-foster-migration)")
+            .timeout(std::time::Duration::from_secs(30))
+            .build()?
+            .get(&url)
+            .send()
+            .await?
+            .error_for_status()?
+            .text()
+            .await
+    };
+    match response.await {
+        Ok(body) => parse_tles(&body),
+        Err(e) => {
+            eprintln!("conjunction: TLE download for {group} failed: {e}");
+            Vec::new()
+        }
+    }
+}
+
+/// Whether a group cached `age` ago needs downloading again.
+fn needs_download(age: Option<chrono::TimeDelta>) -> bool {
+    age.is_none_or(|a| a >= TLE_FRESH_FOR)
+}
+
+/// A group's TLEs, from `tle_cache` while fresh, else downloaded and cached.
+/// A failed download falls back to the cache up to TLE_MAX_AGE old. The
+/// `conjunction:` prefix keeps these rows (with names) apart from the
+/// satellite globe's.
+async fn tle_group(pool: &PgPool, group: &str) -> Option<Vec<Tle>> {
+    let key = format!("conjunction:{group}");
+    let row: Option<(Value, chrono::DateTime<chrono::Utc>)> =
+        sqlx::query_as("SELECT satellites, fetched_at FROM tle_cache WHERE group_name = $1")
+            .bind(&key)
+            .fetch_optional(pool)
+            .await
+            .ok()
+            .flatten();
+    let cached = row.and_then(|(json, at)| {
+        let tles: Vec<Tle> = serde_json::from_value(json).ok()?;
+        Some((tles, chrono::Utc::now() - at))
+    });
+    if needs_download(cached.as_ref().map(|(_, age)| *age)) {
+        let tles = download_tle_group(group).await;
+        if !tles.is_empty() {
+            let _ = sqlx::query(
+                "INSERT INTO tle_cache (group_name, satellites, fetched_at) VALUES ($1, $2, NOW())
+                 ON CONFLICT (group_name) DO UPDATE SET satellites = EXCLUDED.satellites, fetched_at = EXCLUDED.fetched_at",
+            )
+            .bind(&key)
+            .bind(serde_json::json!(tles))
+            .execute(pool)
+            .await;
+            return Some(tles);
+        }
+    }
+    cached
+        .filter(|(_, age)| *age < TLE_MAX_AGE)
+        .map(|(tles, _)| tles)
+}
+
+/// Real screening pass: takes real TLEs (stations + gps-ops + geo), applies the Hoots pre-filter, then
 /// rayon-parallel SGP4-propagates every surviving pair over a real 24h/5min
 /// window with ternary-search TCA refinement. Persists to the real
 /// conjunction_screenings/conjunction_events tables (single-process; see
 /// module doc comment on the deferred distributed chunk-claiming).
-fn run_screening_blocking(pool: PgPool) -> Screening {
+fn run_screening_blocking(pool: PgPool, tles: Vec<Tle>) -> Screening {
     let started = SystemTime::now();
-
-    let tles: Vec<(String, String, String)> = ["stations", "gps-ops", "geo"]
-        .iter()
-        .flat_map(|g| fetch_tle_group_blocking(g))
-        .collect();
 
     let props: Vec<Option<SatProp>> = tles
         .iter()
@@ -368,14 +431,29 @@ async fn run(state: &ConjunctionAppState) {
         }
         *s = Screening::Running;
     }
-    let pool = state.pool.clone();
-    let result = tokio::task::spawn_blocking(move || run_screening_blocking(pool))
+    let result = screen(&state.pool).await;
+    *state.screening.lock().await = result;
+    *state.last.write().await = latest_from_db(&state.pool).await;
+}
+
+/// Gather every group's TLEs and screen them. A missing group fails the
+/// pass rather than saving a partial result over the last complete one.
+async fn screen(pool: &PgPool) -> Screening {
+    let mut tles = Vec::new();
+    for group in TLE_GROUPS {
+        let Some(group_tles) = tle_group(pool, group).await else {
+            return Screening::Failed {
+                error: "TLE fetch failed".to_string(),
+            };
+        };
+        tles.extend(group_tles);
+    }
+    let pool = pool.clone();
+    tokio::task::spawn_blocking(move || run_screening_blocking(pool, tles))
         .await
         .unwrap_or_else(|e| Screening::Failed {
             error: e.to_string(),
-        });
-    *state.screening.lock().await = result;
-    *state.last.write().await = latest_from_db(&state.pool).await;
+        })
 }
 
 /// Every minute: re-read the newest screening (so a run on any replica
@@ -397,7 +475,8 @@ pub fn spawn_auto_screening(state: ConjunctionAppState) {
             if !needs_auto_screen(age) {
                 continue;
             }
-            // A claim left by a pod that died mid-run stops blocking after 2h.
+            // A claim left by a failed run, or a pod that died mid-run, stops
+            // blocking after 2h.
             let _ = sqlx::query(
                 "DELETE FROM conjunction_screenings WHERE group_name = $1 AND status = 'running' AND started_at < NOW() - INTERVAL '2 hours'",
             )
@@ -416,6 +495,11 @@ pub fn spawn_auto_screening(state: ConjunctionAppState) {
             .flatten();
             let Some(claim) = claim else { continue };
             run(&state).await;
+            // Keep the claim after a failure, so no replica asks CelesTrak
+            // again every minute.
+            if matches!(*state.screening.lock().await, Screening::Failed { .. }) {
+                continue;
+            }
             let _ = sqlx::query("DELETE FROM conjunction_screenings WHERE id = $1")
                 .bind(claim)
                 .execute(&state.pool)
@@ -608,6 +692,24 @@ mod view_tests {
         assert!(needs_auto_screen(None));
         assert!(needs_auto_screen(Some(25.0 * 3600.0)));
         assert!(!needs_auto_screen(Some(3600.0)));
+    }
+
+    #[test]
+    fn refusal_notice_is_not_tle_data() {
+        let notice = "GP data has not updated since your last successful\n\
+                      download of GROUP=stations.\n\
+                      Data is updated once every 2 hours.\n";
+        assert!(parse_tles(notice).is_empty());
+        let tles = parse_tles("ISS (ZARYA)     \r\n1 25544U\r\n2 25544 \r\n");
+        assert_eq!(tles.len(), 1);
+        assert_eq!(tles[0].0, "ISS (ZARYA)");
+    }
+
+    #[test]
+    fn cached_tles_are_reused_while_fresh() {
+        assert!(needs_download(None));
+        assert!(!needs_download(Some(chrono::TimeDelta::minutes(5))));
+        assert!(needs_download(Some(chrono::TimeDelta::hours(3))));
     }
 
     #[test]
